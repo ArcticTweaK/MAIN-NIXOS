@@ -316,7 +316,13 @@
         uninstallUnmanaged = true;
       };
 
-      browsers.enable = true;
+      browsers = {
+        enable = true;
+
+        # Pre-release engine, kept for the novelty of a third rendering engine
+        # on the machine. brave stays the browser you actually use.
+        ladybird = true;
+      };
       dev = {
         enable = true;
         editors = true;
@@ -333,6 +339,12 @@
         enable = true;
         usbTooling = true;
         automation = true;
+
+        # Zoom. Turned on 2026-08-02 for a meeting later that week. This is a
+        # dated exception, not a standing part of the desktop — zoom-us is
+        # unfree and proprietary, and the module keeps it off by default for
+        # exactly that reason. Set back to false once the meeting has passed.
+        meetings = true;
       };
       reverseEngineering.enable = true;
     };

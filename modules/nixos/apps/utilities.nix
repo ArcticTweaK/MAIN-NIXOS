@@ -11,6 +11,17 @@ in
     archives = lib.mkEnableOption "archive and sync tools" // { default = true; };
     fileManagers = lib.mkEnableOption "terminal file managers" // { default = true; };
     chat = lib.mkEnableOption "chat clients" // { default = true; };
+
+    meetings = lib.mkEnableOption ''
+      video conferencing (Zoom).
+
+      Deliberately its own toggle rather than part of `chat`, and deliberately
+      off by default: zoom-us is unfree, proprietary and telemetry-heavy. That
+      is an acceptable trade for a meeting somebody actually scheduled, and a
+      bad default for every host this config can build. Turn it on in the
+      manifest for as long as it is needed
+    '';
+
     usbTooling = lib.mkEnableOption "bootable-USB creation (ventoy)";
     automation = lib.mkEnableOption "input automation (ydotool, macros)";
   };
@@ -43,6 +54,14 @@ in
     ]
     ++ lib.optionals cfg.chat [
       equibop # Discord client with better Linux/Wayland support
+    ]
+    ++ lib.optionals cfg.meetings [
+      # Screen sharing goes through xdg-desktop-portal-kde, which plasma6
+      # already pulls in — nothing extra to enable here. Zoom is Qt, so it
+      # reads the QT_QPA_PLATFORM = "wayland;xcb" set in desktop/wayland.nix
+      # and starts as a native Wayland client. If screen share misbehaves,
+      # that variable is the first thing to override, not the portal.
+      zoom-us
     ]
     ++ lib.optionals cfg.usbTooling [
       ventoy-full-qt

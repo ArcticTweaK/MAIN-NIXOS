@@ -475,7 +475,7 @@ modules/nixos/              SYSTEM level — one machine, all users.
   apps/
     default.nix             flatpak browsers dev media office utilities RE
     flatpak.nix             declarative Flatpak (Sober/Roblox is the reason)
-    browsers.nix            Brave, Tor Browser
+    browsers.nix            Brave, Tor Browser, Ladybird
     dev.nix                 kitty, claude-code, devtoolbox, VSCodium, PyCharm,
                             .NET SDK
     media.nix               VLC, OBS, GIMP, Navidrome, Jellyfin, qBittorrent
@@ -925,6 +925,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `apps.browsers.enable` | browsers.nix | bool | false | **true** |
 | `apps.browsers.brave` | browsers.nix | bool | **true** | — |
 | `apps.browsers.tor` | browsers.nix | bool | **true** | — |
+| `apps.browsers.ladybird` | browsers.nix | bool | false | **true** |
 | `apps.dev.enable` | dev.nix | bool | false | **true** |
 | `apps.dev.editors` | dev.nix | bool | **true** | true |
 | `apps.dev.dotnet` | dev.nix | bool | false | **true** |
@@ -942,6 +943,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `apps.utilities.archives` | utilities.nix | bool | **true** | — |
 | `apps.utilities.fileManagers` | utilities.nix | bool | **true** | — |
 | `apps.utilities.chat` | utilities.nix | bool | **true** | — |
+| `apps.utilities.meetings` | utilities.nix | bool | false | **true** |
 | `apps.utilities.usbTooling` | utilities.nix | bool | false | **true** |
 | `apps.utilities.automation` | utilities.nix | bool | false | **true** |
 
@@ -1940,11 +1942,11 @@ something is in the closure.
 | `network/tools.nix` | `curl dig dog mtr iproute2 iperf3 cli-tips` · `nethogs iftop` · `wireguard-tools proxychains-ng httpie` · *capture:* `tcpdump tshark` · *scanning:* `nmap zenmap netcat-openbsd dnsx` |
 | `security/tools.nix` | *crypto:* `age gnupg pinentry-qt sops keepassxc` · *proton:* `proton-vpn protonmail-desktop proton-pass proton-authenticator` · *opsec:* `exiftool mat2` · *audit:* `lynis aide` · *offensive:* `burpsuite` |
 | `security/clamav.nix` | `clamav` (+ the `scan` shell alias) |
-| `apps/browsers.nix` | `brave tor-browser` |
+| `apps/browsers.nix` | `brave tor-browser` · *ladybird:* `ladybird` |
 | `apps/dev.nix` | `kitty claude-code devtoolbox` · *editors:* `vscodium jetbrains.pycharm` · *dotnet:* `dotnet-sdk_10` |
 | `apps/media.nix` | `vlc` · *creation:* `obs-studio gimp` · *server:* `navidrome jellyfin-desktop` · *torrent:* `qbittorrent` |
 | `apps/office.nix` | `libreoffice obsidian` |
-| `apps/utilities.nix` | *monitoring:* `btop iotop hardinfo2` (+ `nvtopPackages.nvidia` when NVIDIA) · *archives:* `unzip p7zip rsync` · *fileManagers:* `yazi superfile` · *chat:* `equibop` · *usbTooling:* `ventoy-full-qt` · *automation:* `crossmacro` |
+| `apps/utilities.nix` | *monitoring:* `btop iotop hardinfo2` (+ `nvtopPackages.nvidia` when NVIDIA) · *archives:* `unzip p7zip rsync` · *fileManagers:* `yazi superfile` · *chat:* `equibop` · *meetings:* `zoom-us` · *usbTooling:* `ventoy-full-qt` · *automation:* `crossmacro` |
 | `apps/reverse-engineering.nix` | `ghidra imhex` |
 
 ### 16.2 Packages that come from a `programs.*` / `hardware.*` module
@@ -3459,7 +3461,7 @@ a useful proxy for where the complexity is.
 | 58 | `modules/nixos/core/hardware.nix` | i2c, MTP, AppImage, nix-ld, android udev |
 | 57 | `pkgs/sweet-ambar-blue/default.nix` | vendored Plasma style + Aurorae + colours |
 | 56 | `modules/nixos/virt/containers.nix` | rootless podman |
-| 54 | `modules/nixos/apps/utilities.nix` | monitors, archives, ventoy, ydotool |
+| 54 | `modules/nixos/apps/utilities.nix` | monitors, archives, chat, Zoom, ventoy, ydotool |
 | 53 | `modules/nixos/network/base.nix` | NetworkManager, MAC policy, extraHosts |
 | 53 | `modules/nixos/gaming/steam.nix` | Steam, GE-Proton, protontricks |
 | 51 | `modules/nixos/core/packages.nix` | baseline system CLI |
@@ -3478,7 +3480,7 @@ a useful proxy for where the complexity is.
 | 36 | `modules/nixos/desktop/fonts.nix` | font packages + fontconfig |
 | 35 | `modules/nixos/network/tor.nix` | tor client daemon |
 | 33 | `modules/home/dev/neovim.nix` | neovim, no Ruby/Python hosts |
-| 32 | `modules/nixos/apps/browsers.nix` | Brave, Tor Browser |
+| 32 | `modules/nixos/apps/browsers.nix` | Brave, Tor Browser, Ladybird |
 | 31 | `modules/nixos/security/apparmor.nix` | off by design |
 | 31 | `modules/nixos/apps/media.nix` | VLC, OBS, GIMP, Jellyfin, qBittorrent |
 | 30 | `modules/nixos/disk/disko.nix` | the `useDisko` flip |
