@@ -62,16 +62,28 @@ committed next to the files it opens.
 
 ## Current staging state
 
-These switches are deliberately off. Each is safe to leave off indefinitely and
-each has a documented turn-on procedure below.
+Already done — kept here because each has a turn-on procedure below and a
+reinstall walks them again in this order.
+
+| Switch | State |
+|---|---|
+| `arctic.security.secrets.managePasswords` | **on** — real hashes in `secrets/arctic.yaml` |
+| `arctic.disk.useDisko` | **on** — the machine runs the LUKS+btrfs layout |
+| `arctic.apps.flatpak.uninstallUnmanaged` | **on** — audited 2026-08-01 |
+| `arctic.security.secureboot.enable` | **on** — keys enrolled 2026-08-02, firmware policy fixed 2026-08-04 |
+
+Still deliberately off:
 
 | Switch | Turn on when |
 |---|---|
-| `arctic.security.secrets.managePasswords` | `secrets/arctic.yaml` holds real hashes (phase 0) |
-| `arctic.disk.useDisko` | you are installing onto a wiped disk (phase 1) |
-| `arctic.security.secureboot.enable` | you are ready for the firmware trip (phase 6) |
-| `arctic.disk.impermanence.enable` | after reinstall, once you trust the path list |
-| `arctic.apps.flatpak.uninstallUnmanaged` | nothing hand-installed is still needed |
+| `arctic.disk.impermanence.enable` | once you trust the persist list |
+| `arctic.security.apparmor.enable` | never, without hand-written policies — see `apparmor.nix` |
+
+**Secure Boot on this board needs a firmware setting the repo cannot enforce.**
+MSI defaults to executing on a policy violation (FQ0001), which makes enrolled
+keys decorative. Set `Image Execution Policy → Fixed Media / Removable Media →
+Deny Execute`. A BIOS update, CMOS clear or "load optimised defaults" silently
+reverts it. Full detail in `arctic.security.secureboot.firmwareQuirk`.
 
 ---
 
@@ -219,28 +231,73 @@ filesystems.)
 
 ## Phase 6 — enroll Secure Boot
 
-Set `arctic.security.secureboot.enable = true`, rebuild, reboot. Then:
+Two halves. The repo owns the first; **only you can do the second**, and the
+second is what makes it real on this board.
+
+### 6a — the repo half
+
+Set `arctic.security.secureboot.enable = true`, then use `boot`, not `switch` —
+this is a bootloader change:
 
 ```bash
+sudo nixos-rebuild boot --flake ~/nixos-config#arctic
+
 systemctl status generate-sb-keys prepare-sb-auto-enroll
 sudo ls -l /var/lib/sbctl/keys        # PK/ KEK/ db/
 sudo ls -l /boot/loader/keys/auto/    # PK.auth KEK.auth db.auth
+sudo sbctl verify                     # EVERY EFI binary must be signed
 ```
 
-In firmware: Secure Boot → Custom → **Reset to Setup Mode** → **Enabled**.
-Save and exit. systemd-boot enrolls the three `.auth` files and the firmware
-transitions to User Mode. Reboot once more, then:
+`sbctl` is installed by the module itself, so it is on PATH from this point.
+(The devshell copy does not help under `sudo`, which resets PATH.)
+
+`sbctl verify` is the gate: an unsigned binary in the boot path is a machine
+that will not boot once enforcement is on. Stale `/boot/EFI/nixos/kernel-*.efi`
+from the systemd-boot era show as unsigned and are harmless — nothing
+references them; confirm with `sudo bootctl list`, which should show only
+Type #2 (UKI) entries.
+
+**Back up `/var/lib/sbctl/` now, off this machine.** It is not in git and not
+recoverable.
+
+Reboot once with Secure Boot still disabled, to prove lanzaboote boots the
+machine before adding firmware enforcement as a second variable.
+
+### 6b — the firmware half
+
+In firmware: Secure Boot → **Custom** → **Reset to Setup Mode** → **Enabled**.
+Save and exit. systemd-boot enrols the three `.auth` files and the firmware
+transitions to User Mode. (The `.auth` files are not deleted afterwards; that
+is normal and they are public.) Reboot, then:
 
 ```bash
-bootctl status | head -6              # Secure Boot: enabled (user)
-sudo sbctl verify
+sudo bootctl status | head -12        # Secure Boot: enabled (user)
+sudo sbctl status                     # Setup Mode: Disabled, Vendor Keys: microsoft
 nvidia-smi && lsmod | grep nvidia     # GPU still works
 ```
 
 If enrollment does not happen automatically, `sudo sbctl enroll-keys --microsoft`
 while firmware is in Setup Mode does it by hand.
 
-**Back up `/var/lib/sbctl/` now.**
+**Then, still in firmware — this board needs one more thing:**
+
+```
+Settings → Advanced → Windows OS Configuration → Secure Boot
+  Image Execution Policy
+    Fixed Media ......... Deny Execute
+    Removable Media ..... Deny Execute
+```
+
+MSI defaults these to *Always Execute*, meaning firmware performs no Secure
+Boot verification at all (FQ0001) — enrolled keys and signed UKIs
+notwithstanding. Without this step everything above is decorative.
+
+Leave the Option ROM entries alone unless you mean it; the GPU option ROM must
+validate or the board will not POST to a display.
+
+**`sbctl status` will keep reporting FQ0001 either way** — it matches on board
+model and firmware date, not on your live setting, so it is not a signal. Re-apply
+this after any BIOS update, CMOS clear, or "load optimised defaults".
 
 ## Phase 7 — after
 

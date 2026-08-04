@@ -268,6 +268,11 @@
         enable = true;
         autoProvision = true;
         includeMicrosoftKeys = true; # GPU option ROMs are signed by the MS CA
+
+        # OFF: this board's TPM has no free NV index, so systemd-pcrlogin@
+        # fails for every UID once measured boot is active. Nothing here reads
+        # those measurements. See the option docs for the full error.
+        measureUserRecords = false;
       };
 
       # fail2ban and usbguard are gone entirely. fail2ban's only jail was

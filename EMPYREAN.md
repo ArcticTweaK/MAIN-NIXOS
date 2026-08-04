@@ -180,7 +180,8 @@ containers:     rootless Podman + Docker compatibility. NO Docker, NO docker gro
 vms:            libvirt/QEMU + virt-manager
 secrets:        sops-nix + age, secrets/arctic.yaml (committed, encrypted)
 disk:           disko-declared LUKS2 + btrfs subvolumes + 34G in-LUKS swapfile
-boot:           systemd-boot today; lanzaboote/Secure Boot staged and ready
+boot:           lanzaboote — Secure Boot ENFORCING, own keys enrolled 2026-08-02
+                (firmware policy fix applied 2026-08-04; see FQ0001 in §20.8)
 sshd:           none. Nothing listens inbound.
 
 machine:
@@ -235,10 +236,16 @@ audit trail, sops-managed account passwords, rootless containers and VMs; a
 declaratively partitioned LUKS+btrfs disk; and a broad application set spanning
 browsers, media, office, dev, reverse-engineering and security tooling.
 
-**What is staged but off.** Secure Boot (`lanzaboote`) needs a one-time trip
-into firmware. Impermanence (ephemeral root) is written and waiting for
-confidence in the persist list. AppArmor is off permanently and deliberately —
-it would confine nothing on NixOS without hand-written policies.
+**What is staged but off.** Impermanence (ephemeral root) is written and waiting
+for confidence in the persist list. AppArmor is off permanently and deliberately
+— it would confine nothing on NixOS without hand-written policies. Secure Boot
+was the third, and is now **live and enforcing** (§20.8).
+
+**The one guarantee this repo cannot make for itself.** Secure Boot on this MSI
+board depends on a firmware setting no Nix expression can set, observe, or
+verify (FQ0001, §20.8). It is applied, and a BIOS update or CMOS clear silently
+reverts it. If you are auditing this machine's posture, that is the one claim
+you must check outside the config.
 
 **The three highest-leverage facts.**
 
@@ -322,9 +329,18 @@ user explicitly asks for it.
 | I15 | `system.stateVersion == "24.11"` | convention only | stateful defaults silently change under existing state |
 | I16 | the age private key is never in git | `.gitignore` (deliberately broad patterns) | every secret in the repo becomes public |
 | I17 | `hosts/arctic/disko.nix` `device` stays a placeholder | convention only | publishes the drive serial; and lets an unflagged disko run format the wrong disk |
+| I18 | firmware Image Execution Policy is `Deny Execute` for Fixed + Removable Media | **nothing — not even observable from the OS** | Secure Boot enforces nothing; keys enrol, UKIs sign, `bootctl` reports enabled, firmware boots a tampered binary anyway (FQ0001, §20.8) |
 
 Note the split: **I1–I11 fail loudly at eval time. I12–I17 fail silently.** The
 silent ones are where the time goes.
+
+**I18 is in a class of its own** — it is the only invariant here that lives
+outside the machine's software entirely. No Nix expression can set it, no
+command can read it, and `sbctl status` reports the quirk from a static hardware
+lookup regardless of whether the fix is applied. A BIOS update, CMOS clear, or
+"load optimised defaults" reverts it with no signal anywhere. If you are
+auditing this config's security claims, verify I18 by hand or treat the Secure
+Boot claim as unproven.
 
 ---
 
@@ -466,7 +482,8 @@ modules/nixos/              SYSTEM level — one machine, all users.
     clamav.nix              freshclam + a sandboxed weekly scan timer
     gpg.nix                 gpg-agent, pinentry-qt, SSH support
     secrets.nix             sops-nix wiring, password sourcing
-    secureboot.nix          lanzaboote, staged off
+    secureboot.nix          lanzaboote — LIVE. Also carries the FQ0001 firmware
+                            note, which the repo cannot enforce. §20.8
     tools.nix               crypto / proton / opsec / audit / offensive bundles
   virt/
     default.nix             containers libvirt
@@ -1093,10 +1110,12 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `security.secrets.ageKeyFile` | secrets.nix | path | `/var/lib/sops-nix/key.txt` | — |
 | `security.secrets.defaultSopsFile` | secrets.nix | path | `secrets/arctic.yaml` | — |
 | `security.secrets.managePasswords` | secrets.nix | bool | false | **true** |
-| `security.secureboot.enable` | secureboot.nix | bool | false | false (**staged**) |
+| `security.secureboot.enable` | secureboot.nix | bool | false | **true** |
 | `security.secureboot.pkiBundle` | secureboot.nix | path | `/var/lib/sbctl` | — |
 | `security.secureboot.autoProvision` | secureboot.nix | bool | **true** | true |
 | `security.secureboot.includeMicrosoftKeys` | secureboot.nix | bool | **true** | true |
+| `security.secureboot.measureUserRecords` | secureboot.nix | bool | **true** | **false** (TPM NV full) |
+| `security.secureboot.firmwareQuirk` | secureboot.nix | bool | **true** | — (**documentation only, sets nothing**) |
 | `security.sudo.harden` | sudo.nix | bool | **true** | true |
 | `security.tools.enable` | tools.nix | bool | false | **true** |
 | `security.tools.crypto` | tools.nix | bool | **true** | true |
@@ -1868,7 +1887,6 @@ filesystems**.
 |---|---|---|
 | `security.apparmor.enable` | enabled-with-no-policies confines nothing while looking like coverage | §20.6 |
 | `security.kernel.initOnFree` | the one hardening param that shows in frametime graphs | §20.2 |
-| `security.secureboot.enable` | **staged** — needs a one-time firmware trip (README phase 6) | §20.8 |
 | `disk.impermanence.enable` | **staged** — turn on after the reinstall, once the path list is trusted | §19.3 |
 | `disk.impermanence.wipeHome` | `/home` is its own subvolume; wiping `/` alone already proves completeness | §19.3 |
 | `desktop.speech` | ~676 MB of mbrola diphones nothing here uses | §12.8 |
@@ -1914,7 +1932,7 @@ one state until a specific event. Two of the five have since been turned on.
 | `security.secrets.managePasswords` | **ON** (as of `514bdfa`) | done — real hashes are in `secrets/arctic.yaml` |
 | `disk.useDisko` | **ON** (as of `015b3d7`) | done — the machine now runs the disko layout |
 | `apps.flatpak.uninstallUnmanaged` | **ON** (audited 2026-08-01) | done — nothing hand-installed was still needed |
-| `security.secureboot.enable` | off | you are ready for the firmware trip (README phase 6) |
+| `security.secureboot.enable` | **ON** (as of `d05e6c0`) | done — enrolled 2026-08-02, firmware policy fixed 2026-08-04 |
 | `disk.impermanence.enable` | off | after the reinstall, once you trust the path list |
 
 > `README.md`'s "Current staging state" table still lists the first two as off.
@@ -1942,6 +1960,7 @@ something is in the closure.
 | `network/tools.nix` | `curl dig dog mtr iproute2 iperf3 cli-tips` · `nethogs iftop` · `wireguard-tools proxychains-ng httpie` · *capture:* `tcpdump tshark` · *scanning:* `nmap zenmap netcat-openbsd dnsx` |
 | `security/tools.nix` | *crypto:* `age gnupg pinentry-qt sops keepassxc` · *proton:* `proton-vpn protonmail-desktop proton-pass proton-authenticator` · *opsec:* `exiftool mat2` · *audit:* `lynis aide` · *offensive:* `burpsuite` |
 | `security/clamav.nix` | `clamav` (+ the `scan` shell alias) |
+| `security/secureboot.nix` | `sbctl` — installed only when Secure Boot is on, because that is when you need it for verification and recovery |
 | `apps/browsers.nix` | `brave tor-browser` · *ladybird:* `ladybird` |
 | `apps/dev.nix` | `kitty claude-code devtoolbox` · *editors:* `vscodium jetbrains.pycharm` · *dotnet:* `dotnet-sdk_10` |
 | `apps/media.nix` | `vlc` · *creation:* `obs-studio gimp` · *server:* `navidrome jellyfin-desktop` · *torrent:* `qbittorrent` |
@@ -2694,22 +2713,68 @@ Three deliberate non-choices in the sops wiring:
 via `config.sops.secrets."<name>".path`. Never a plaintext value in a `.nix`
 file — the nix store is world-readable.
 
-### 20.8 Secure Boot — `security/secureboot.nix`, staged off
+### 20.8 Secure Boot — `security/secureboot.nix`, LIVE
 
 lanzaboote replaces systemd-boot (`boot.loader.systemd-boot.enable = mkForce
 false`) with a bootloader that signs the kernel, initrd and stub with **your**
 keys, so firmware refuses to boot anything you did not build.
 
-**This closes the evil-maid gap left open by full-disk encryption:** LUKS
-protects data at rest, but `/boot` is unencrypted and an attacker with physical
-access can otherwise swap in a kernel that captures your passphrase.
+**Enrolled 2026-08-02. Firmware policy fixed 2026-08-04.** Verified state:
 
-**Safe with NVIDIA on this system.** The usual worry — Secure Boot engaging
-kernel lockdown and refusing the unsigned out-of-tree NVIDIA module — cannot
-happen here: nixpkgs' kernel is built with `CONFIG_SECURITY_LOCKDOWN_LSM` unset
-(and `CONFIG_MODULE_SIG` unset), so there is no lockdown LSM for Secure Boot to
-trigger. This is the same fact that makes `lockdown=` and `module.sig_enforce=1`
-inert as kernel parameters (§25).
+```
+SecureBoot efivar = 1        SetupMode efivar = 0
+bootctl   : Secure Boot: enabled (user) · Measured UKI: yes · Measured OS: yes
+sbctl     : Setup Mode: Disabled · Secure Boot: Enabled · Vendor Keys: microsoft
+nvidia-smi: RTX 3070 Ti, driver 595.84, 7 modules loaded
+```
+
+Both survive a full power-off, which is the durability test that matters.
+
+#### The firmware half the repo cannot enforce — FQ0001
+
+**Enrolling keys is necessary but NOT sufficient on this board.** MSI desktop
+boards, this MPG Z690 EDGE WIFI DDR4 (MS-7D31) among hundreds, ship an image
+execution policy that **defaults to executing on a Secure Boot policy
+violation** — firmware performs no verification and will run any OS or option
+ROM, signed or not. With that default, everything in this module is decorative:
+keys enrol, UKIs get signed, `bootctl` reports enforcement, and firmware boots a
+tampered binary anyway.
+
+The fix exists **only** in firmware:
+
+```
+Settings → Advanced → Windows OS Configuration → Secure Boot
+  Secure Boot Mode ........... Custom
+  Image Execution Policy
+    Fixed Media .............. Deny Execute
+    Removable Media .......... Deny Execute
+```
+
+Leave the Option ROM entries alone unless you mean it — the GPU option ROM must
+validate or the board will not POST to a display. That it is signed by the
+Microsoft UEFI CA is exactly why `includeMicrosoftKeys` stays true.
+
+**Re-apply after a BIOS update, a CMOS clear, or "load optimised defaults."**
+All three reset firmware settings while leaving Secure Boot looking enabled.
+
+**You cannot verify this from the OS.** No UEFI variable exposes the execution
+policy. `sbctl status` reports FQ0001 from a **static DMI match** — board vendor,
+product name, chassis type, firmware version and date, per `quirks/fq0001.go` —
+and keeps reporting it whether or not the fix is applied, so its output is not a
+signal either way. The only real test is empirical: boot a USB stick carrying an
+unsigned `EFI/BOOT/BOOTX64.EFI` and confirm firmware refuses it.
+
+#### Why it is safe with NVIDIA here
+
+The usual worry — Secure Boot engaging kernel lockdown and refusing the unsigned
+out-of-tree NVIDIA module — cannot happen: nixpkgs' kernel is built with
+`CONFIG_SECURITY_LOCKDOWN_LSM` unset (and `CONFIG_MODULE_SIG` unset), so there is
+no lockdown LSM for Secure Boot to trigger. Confirmed on the running kernel:
+`lsm=landlock,yama,bpf` with no `lockdown` entry, and the driver loaded under
+enforcement. This is the same fact that makes `lockdown=` and
+`module.sig_enforce=1` inert as kernel parameters (§25).
+
+#### Mechanics
 
 `autoProvision = true` lets lanzaboote generate and stage keys itself, and flips
 `allowUnsigned` — which is what makes a fresh install possible at all, since the
@@ -2718,10 +2783,40 @@ keys exist. `autoReboot = false`, so enrollment completes only when you
 deliberately reboot into firmware, which is the point at which you get to change
 your mind.
 
-**`includeMicrosoftKeys = true` should stay true.** Many boards ship option ROMs
-(notably on discrete GPUs) signed only by Microsoft's UEFI CA; excluding them
-can leave you with a machine that will not POST to a display. lanzaboote asserts
-this unless you explicitly acknowledge the brick risk.
+Two one-shot units do the work, both gated so they no-op once satisfied:
+`generate-sb-keys` (runs `sbctl create-keys`) and `prepare-sb-auto-enroll`
+(exports the `.auth` files and re-installs lanzaboote). Seeing them `inactive`
+after enrollment is correct, not a failure. The `.auth` files in
+`/boot/loader/keys/auto/` are **not** deleted after enrolling; they are public
+enrollment payloads and cannot re-trigger while `SetupMode = 0`.
+
+`prepare-sb-auto-enroll` also signs the **fallback** path
+(`/boot/EFI/BOOT/BOOTX64.EFI`), not just `systemd-bootx64.efi`. That matters:
+firmware falls back to it in several situations, and an unsigned binary there is
+a machine that will not boot.
+
+Lanzaboote signs **every** generation as a UKI, so rollback entries stay bootable
+under enforcement — you do not trade away the boot-menu safety net. Stale
+`/boot/EFI/nixos/kernel-*.efi` left over from the systemd-boot era show as
+unsigned in `sbctl verify` and are harmless: nothing references them, and
+`bootctl list` shows only Type #2 (UKI) entries.
+
+#### Side effect: measured boot starts working
+
+`Measured UKI` / `Measured OS` flip to `yes` under lanzaboote, because a UKI is a
+single measurable object. That makes TPM-backed LUKS unlock possible later — and
+it also causes `systemd-pcrlogin@.service` to start running, since that unit is
+gated on `ConditionSecurity=measured-os`. On this board it then fails:
+
+```
+Esys_NV_DefineSpace() ErrorCode (0x0000014b)
+Failed to extend NvPCR index 'login': No space left on device
+```
+
+The TPM has no free NV index. Nothing here consumes those measurements, so
+`arctic.security.secureboot.measureUserRecords = false` suppresses the unit and
+keeps `systemctl --failed` meaningful. It does not preclude TPM-backed LUKS:
+`systemd-cryptenroll` seals into the LUKS2 header, not into TPM NV space.
 
 `/var/lib/sbctl` is **not in git and not recoverable** — if you lose it with
 Secure Boot enforcing, recovery means clearing the keys in firmware.
@@ -3266,12 +3361,16 @@ comment (§00.2).
 | `hosts/arctic/hardware.nix` header | "Disk layout lives in `./filesystems.nix` (today's ext4 machine) and `./disko.nix`" | `filesystems.nix` was deleted in commit `5d6245c`; disko owns the filesystems |
 | `hosts/arctic/default.nix`, the `disk.useDisko` comment | "false = today's ext4 machine (`./filesystems.nix`)" | the option is now `true` and that file is gone |
 | `modules/nixos/disk/disko.nix`, option description | describes `false` as "today's hand-partitioned ext4 machine" | same — the machine is on the disko layout now |
-| `README.md`, "Current staging state" table | lists `managePasswords` and `useDisko` as still-off | both are on (commits `514bdfa`, `015b3d7`) |
 | `modules/home/desktop/plasma.nix`, `iconTheme` description | "Papirus comes from `papirus-icon-theme` in `modules/nixos/apps/utilities.nix`" | it moved to `modules/nixos/desktop/themes.nix` |
 | `pkgs/default.nix` header | "Empty for now, but wired up" | it has two packages |
 | `modules/nixos/desktop/themes.nix` + `pkgs/sweet-ambar-blue/default.nix` headers | cross-reference "EMPYREAN.md §10" / "§13" | this document has been renumbered; theming is now **§18** |
 | `modules/nixos/network/base.nix`, `wifiMacAddress` | describes an active policy | inert on this host while `security.kernel.disableRadios = true` blacklists `iwlwifi` (the manifest notes this; the module does not) |
-| repository root | — | `.directory` (KDE folder metadata) is untracked and not in `.gitignore` |
+
+Fixed since the first audit: the `README.md` staging table (now reflects
+`managePasswords`, `useDisko`, `uninstallUnmanaged` and `secureboot` all on);
+README phase 6's `sudo sbctl …` commands, which could not work because `sbctl`
+was in neither `systemPackages` nor a `sudo`-visible PATH; and `.directory`,
+now in `.gitignore`.
 
 ---
 
@@ -3449,7 +3548,7 @@ a useful proxy for where the complexity is.
 | 92 | `modules/nixos/core/nix.nix` | daemon settings, trusted users, GC |
 | 89 | `modules/nixos/security/secrets.nix` | sops-nix wiring, password sourcing |
 | 87 | `lib/mkHost.nix` | **the assembler** |
-| 86 | `modules/nixos/security/secureboot.nix` | lanzaboote, staged off |
+| 86 | `modules/nixos/security/secureboot.nix` | lanzaboote — live; carries the FQ0001 firmware note |
 | 77 | `modules/nixos/apps/flatpak.nix` | declarative Flatpak |
 | 75 | `modules/nixos/security/audit.nix` | kernel audit + auditd + rules |
 | 73 | `modules/nixos/desktop/plasma.nix` | SDDM + plasma6 + the speech opt-out |
