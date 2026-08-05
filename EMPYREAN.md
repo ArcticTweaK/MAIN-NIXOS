@@ -589,15 +589,19 @@ modules follow, applied to code this repo does not own.
 
 | Input | Rev (short) | Locked |
 |---|---|---|
-| `nixpkgs` | `148bab9c1c3c` | 2026-08-01 |
-| `nur` | `b4d9d89f110d` | 2026-08-01 |
+| `nixpkgs` | `e72e4f299401` | 2026-08-04 |
+| `nur` | `6b9a34c9b41c` | 2026-08-04 |
+| `lanzaboote` | `f142433bdbef` | 2026-08-03 |
+| `plasma-manager` | `a19a2a029fa1` | 2026-08-03 |
 | `home-manager` | `bf9ce9fec78f` | 2026-07-31 |
-| `lanzaboote` | `c191775376b8` | 2026-07-30 |
-| `plasma-manager` | `c551f0687658` | 2026-07-09 |
 | `nix-flatpak` | `20d42f0ee98c` | 2026-07-06 |
 | `sops-nix` | `f1406619a388` | 2026-07-04 |
 | `disko` | `ff8702b4de27` | 2026-06-11 |
 | `impermanence` | `7b1d382faf60` | 2026-01-27 |
+
+Kernel at this pin: **6.12.101** (`linuxPackages_6_12`). The pin is doing its
+job — updates deliver patch bumps inside 6.12.x rather than jumping to a kernel
+the NVIDIA out-of-tree module may not build against.
 
 `flake.lock` also contains **transitive** nodes: `crane`, `rust-overlay`,
 `flake-parts`, `pre-commit`, `flake-compat`, and second copies of nixpkgs
@@ -2795,11 +2799,36 @@ enrollment payloads and cannot re-trigger while `SetupMode = 0`.
 firmware falls back to it in several situations, and an unsigned binary there is
 a machine that will not boot.
 
-Lanzaboote signs **every** generation as a UKI, so rollback entries stay bootable
-under enforcement — you do not trade away the boot-menu safety net. Stale
-`/boot/EFI/nixos/kernel-*.efi` left over from the systemd-boot era show as
-unsigned in `sbctl verify` and are harmless: nothing references them, and
-`bootctl list` shows only Type #2 (UKI) entries.
+Lanzaboote signs **every** generation, so rollback entries stay bootable under
+enforcement — you do not trade away the boot-menu safety net.
+
+#### What `sbctl verify` should and should not flag
+
+`sbctl verify` lists unsigned files without knowing which are in the boot path.
+Reading it correctly matters, because the intuitive cleanup is destructive.
+
+| Path | Signed? | Role |
+|---|---|---|
+| `EFI/BOOT/BOOTX64.EFI` | **must be** | removable-media fallback firmware loads |
+| `EFI/systemd/systemd-bootx64.efi` | **must be** | the primary bootloader |
+| `EFI/Linux/nixos-generation-*.efi` | **must be** | one signed stub per generation |
+| `EFI/nixos/kernel-*.efi` | **no, by design** | the actual kernel |
+| `EFI/nixos/initrd-*.efi` | **no, by design** | the actual initrd |
+| `EFI/systemd/systemd-boot-fallbackx64.efi` | no | not in either path firmware loads |
+
+**The kernels and initrds are load-bearing. Do not delete them, do not try to
+sign them.** Lanzaboote's generation files are *stubs*, not self-contained UKIs
+— measured on this machine at **191 KB each**, against 13 MB kernels and 44 MB
+initrds. The stub embeds the **hashes** of its kernel and initrd and loads them
+from `EFI/nixos/` at boot, so tampering surfaces as a hash mismatch rather than
+a signature failure. `bootctl` still reports them as Type #2 (UKI) entries.
+
+Expect one kernel and one initrd per distinct version still referenced by a
+live generation — and possibly **more initrds than kernels**, since two
+generations on the same kernel can have different initrd contents. Observed
+here: 3 kernels, 4 initrds, 10 generations, 214 MB of a 1 GB ESP (21%). They are
+removed automatically when old generations are garbage-collected, which is what
+the 1 G ESP sizing in §19.1 was for.
 
 #### Side effect: measured boot starts working
 

@@ -251,11 +251,22 @@ sudo sbctl verify                     # EVERY EFI binary must be signed
 `sbctl` is installed by the module itself, so it is on PATH from this point.
 (The devshell copy does not help under `sudo`, which resets PATH.)
 
-`sbctl verify` is the gate: an unsigned binary in the boot path is a machine
-that will not boot once enforcement is on. Stale `/boot/EFI/nixos/kernel-*.efi`
-from the systemd-boot era show as unsigned and are harmless — nothing
-references them; confirm with `sudo bootctl list`, which should show only
-Type #2 (UKI) entries.
+`sbctl verify` is the gate: an unsigned binary **in the boot path** is a machine
+that will not boot once enforcement is on. What must be signed is
+`EFI/BOOT/BOOTX64.EFI`, `EFI/systemd/systemd-bootx64.efi`, and every
+`EFI/Linux/nixos-generation-*.efi`.
+
+**`EFI/nixos/kernel-*.efi` and `initrd-*.efi` are SUPPOSED to be unsigned. Do
+not delete them and do not try to sign them — they are load-bearing.**
+Lanzaboote's generation files are ~191 KB signed *stubs*, far too small to
+contain a 13 MB kernel and a 44 MB initrd; the stub embeds their **hashes** and
+loads them from `EFI/nixos/` at boot, so tampering shows up as a hash mismatch
+rather than a signature failure. Expect one kernel + one initrd per distinct
+version still referenced by a generation. They are cleaned up automatically when
+old generations are garbage-collected.
+
+`EFI/systemd/systemd-boot-fallbackx64.efi` also shows unsigned and is not in
+either path firmware loads.
 
 **Back up `/var/lib/sbctl/` now, off this machine.** It is not in git and not
 recoverable.
