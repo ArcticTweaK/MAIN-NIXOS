@@ -92,6 +92,46 @@ in
         credential-relay vector on Windows-heavy LANs, and nothing here uses it.
       '';
     };
+
+    ignoreDhcpDns = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Stop NetworkManager handing DHCP-supplied resolvers and search domains
+        to systemd-resolved.
+
+        WITHOUT THIS, `Domains = [ "~." ]` BELOW IS NOT ENOUGH. That setting
+        makes the global scope eligible for every name, but a link that
+        NetworkManager has given DNS servers also gets `DefaultRoute=yes`,
+        making it eligible too. Both scopes then compete, and this was the
+        observed state on arctic:
+
+            Global:          9.9.9.9#dns.quad9.net …   Domains: ~.
+            Link 2 (enp4s0): 192.168.1.1 …             Domains: search.charter.net
+                             Default Route: yes
+
+        Two consequences, and the second is the one you actually notice:
+
+          1. No plaintext leak — strict DoT saves you. A query routed to the
+             ISP resolver cannot complete, because that box offers no DoT and
+             the address carries no #hostname to validate against. It fails
+             rather than falling back to :53.
+
+          2. Single-label lookups HANG. The DHCP search domain is appended, so
+             `ping nas` becomes `nas.search.charter.net`, routes to the ISP
+             resolver, and times out — 120 s instead of an instant NXDOMAIN.
+             Measured: `resolvectl query router` -> "Query timed out".
+
+        `ignore-auto-dns` covers BOTH halves — NetworkManager drops the
+        nameservers and the search domains together.
+
+        Turn this OFF if a network's internal names must resolve through its
+        own resolver (a corporate LAN, a VPN with split-horizon DNS). On a
+        desktop that only ever needs public names plus mDNS `.local`, leaving
+        it on is what makes the rest of this module's guarantees true rather
+        than merely intended.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -121,6 +161,24 @@ in
         LLMNR = if cfg.llmnr then "true" else "false";
       };
     };
+
+    # Written here rather than in base.nix on purpose: this is a DNS policy
+    # decision that happens to be implemented through NetworkManager, and
+    # keeping it next to `Domains = [ "~." ]` is what stops someone "tidying"
+    # one of the two and silently reopening the hole. Guarded so it does
+    # nothing on a host that does not run NetworkManager.
+    networking.networkmanager.settings = lib.mkIf
+      (cfg.ignoreDhcpDns && config.arctic.network.manager.enable)
+      {
+        # NetworkManager.conf [connection] sets defaults for every connection,
+        # so this survives new connections being created — unlike setting
+        # ignore-auto-dns per connection with nmcli, which is imperative state
+        # a wipe destroys.
+        connection = {
+          "ipv4.ignore-auto-dns" = true;
+          "ipv6.ignore-auto-dns" = true;
+        };
+      };
 
     assertions = [
       {

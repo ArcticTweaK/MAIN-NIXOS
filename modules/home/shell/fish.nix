@@ -25,26 +25,32 @@ in
     programs.fish = {
       enable = true;
 
-      shellAliases = lib.mkMerge [
-        (lib.mkIf cfg.modernCliAliases {
-          ls = "eza --icons --group-directories-first";
-          ll = "eza -la --icons --group-directories-first";
-          la = "eza -a --icons --group-directories-first";
-          lt = "eza --tree --level=2 --icons";
-          cat = "bat --style=plain";
-          grep = "rg";
-          cd = "z";
-        })
-        {
-          # Personal scripts, kept out of /etc so root's PATH stays clean.
-          sys-check = "$HOME/scripts/sys-check";
-          net-scan = "$HOME/scripts/net-scan";
-          net-quick = "$HOME/scripts/net-scan quick";
-          net-full = "$HOME/scripts/net-scan full";
-          net-net = "$HOME/scripts/net-scan net";
-          net-ls = "$HOME/scripts/net-scan ls";
-        }
-      ];
+      shellAliases = lib.mkIf cfg.modernCliAliases {
+        ls = "eza --icons --group-directories-first";
+        ll = "eza -la --icons --group-directories-first";
+        la = "eza -a --icons --group-directories-first";
+        lt = "eza --tree --level=2 --icons";
+        cat = "bat --style=plain";
+        grep = "rg";
+        cd = "z";
+      };
+
+      # Six aliases used to live here pointing at ~/scripts/{sys-check,net-scan}
+      # — sys-check, net-scan, net-quick, net-full, net-net, net-ls.
+      #
+      # They are gone because the scripts are. ~/scripts was imperative state
+      # that was never in this repo, so the reinstall deleted it and the
+      # aliases became six commands that fail. Verified 2026-08-05: the
+      # directory does not exist, nothing similar is on PATH, and nothing
+      # matching was ever tracked in git history.
+      #
+      # This is the exact failure mode this repo exists to prevent, so if you
+      # want them back, write them as real derivations in pkgs/ (or as
+      # home.file entries) rather than dropping executables into ~/scripts
+      # again — otherwise the next wipe eats them the same way.
+      #
+      # $HOME/scripts stays on home.sessionPath below: harmless when absent,
+      # and correct the moment the directory exists again.
 
       interactiveShellInit = ''
         zoxide init fish | source
