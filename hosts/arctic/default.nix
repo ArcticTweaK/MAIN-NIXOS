@@ -39,7 +39,13 @@
           # olm-3.2.16 used to be listed here too and was verified absent from
           # the system closure — nothing needed it. Every entry in this list
           # needs a comment like this one, or it outlives its reason.
-          "ventoy-qt5-1.1.12"
+          #
+          # The version is part of the string, so every nixpkgs bump that moves
+          # ventoy breaks the rebuild until this line is bumped with it. That is
+          # the mechanism working as intended: it forces the exception to be
+          # re-granted deliberately rather than inherited forever.
+          # 1.1.12 -> 1.1.17 on the 2026-09-17 flake update.
+          "ventoy-qt5-1.1.17"
         ];
       };
 
@@ -324,14 +330,25 @@
       browsers = {
         enable = true;
 
-        # Pre-release engine, kept for the novelty of a third rendering engine
-        # on the machine. brave stays the browser you actually use.
-        ladybird = true;
+        # OFF since 2026-09-17. The 0-unstable-2026-06-05 build nixpkgs now
+        # pins carries CVE-2026-58592, and nothing here is worth granting a
+        # browser an insecure-package exception for: Ladybird was on for the
+        # novelty of a third rendering engine, brave is the browser actually
+        # used, and a CVE in an engine whose entire job is parsing hostile
+        # input from the network is the one place not to make an exception.
+        #
+        # Turn back on once nixpkgs carries a build past the fix — the pin is
+        # the date in the version string, so check that it has moved.
+        ladybird = false;
       };
       dev = {
         enable = true;
         editors = true;
         dotnet = true;
+
+        # Pinokio. Added 2026-09-17. The launcher is pinned by the store path;
+        # everything it goes on to install is not — see the option docs.
+        ai = true;
       };
       media = {
         enable = true;

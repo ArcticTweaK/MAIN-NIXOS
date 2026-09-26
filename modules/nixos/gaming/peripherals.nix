@@ -42,13 +42,16 @@ in
       # Same reasoning as wooting above: the module, not the bare package.
       # `solaar` on its own needs root to reach the receiver — the working
       # setup is the udev rules, which live in a separate derivation
-      # (logitech-udev-rules) that this option wires into services.udev.
-      # `enableGraphical` is what actually adds pkgs.solaar; without it you
-      # get ltunify and the rules only.
-      hardware.logitech.wireless = {
-        enable = true;
-        enableGraphical = cfg.logitechGui;
-      };
+      # (logitech-udev-rules) that hardware.logitech.wireless.enable wires
+      # into services.udev. That half stays here.
+      #
+      # The GUI half moved: `hardware.logitech.wireless.enableGraphical` was
+      # renamed to `programs.solaar.enable` upstream (2026-09-17 nixpkgs).
+      # Only an alias today, so the old name still worked — and would have
+      # gone on working right up until nixpkgs deleted it. Same effect:
+      # without it you get ltunify and the rules only.
+      hardware.logitech.wireless.enable = true;
+      programs.solaar.enable = cfg.logitechGui;
     })
 
     (lib.mkIf cfg.pico {
