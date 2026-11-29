@@ -294,7 +294,7 @@ in
       wallpaper = lib.mkOption {
         type = lib.types.nullOr (lib.types.either lib.types.path (lib.types.listOf lib.types.path));
         default = null;
-        example = lib.literalExpression "../../../assets/wallpapers/basement.jpg";
+        example = lib.literalExpression "../../../assets/wallpapers/FULL-2560x1440-BLACK-WALLPAPER.jpg";
         description = ''
           Desktop wallpaper. A single path applies to every screen; a LIST
           assigns per screen, indexed by Plasma's screen number — element 0 to
@@ -575,9 +575,21 @@ in
           type = lib.types.nullOr lib.types.bool;
           default = null;
           description = ''
-            Blur what is behind translucent windows. This is what makes a
-            transparent terminal readable — kitty runs at 0.90 opacity in
-            modules/home/terminal/kitty.nix.
+            Blur what is behind translucent windows.
+
+            DOES NOT APPLY TO KITTY, despite what this said until 2026-11-03.
+            KWin can only blur behind a window that asks for it through the KDE
+            Wayland protocol, and kitty does not implement it:
+
+                grep -rl 'org_kde_kwin_blur' /nix/store/*kitty*/   # nothing
+
+            So kitty's 0.90 opacity (modules/home/terminal/kitty.nix) shows the
+            window behind it sharply and fully legible, and turning this on will
+            not soften that. The only lever for the terminal is its own opacity;
+            kitty binds ctrl+shift+a>1 to go opaque on the fly without a rebuild.
+
+            Still worth having for Plasma's own translucent surfaces — panels,
+            the overview, Dolphin's sidebar — which do request a blur region.
           '';
         };
 

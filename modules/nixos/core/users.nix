@@ -59,6 +59,63 @@ in
       };
     };
 
+    isolated = lib.mkOption {
+      default = { };
+      example = {
+        roblox-play.description = "Roblox Play";
+      };
+      description = ''
+        Extra unprivileged logins that exist to keep a risky desktop app away
+        from the primary user's home.
+
+        WHAT THIS ACTUALLY BUYS, stated narrowly because the distinction
+        matters: a separate uid, a separate home at mode 700, a separate
+        Plasma session, and — the useful part for Flatpak — a separate
+        ~/.var/app, so app credentials and app state are not the primary
+        user's. Verified on arctic 2026-11-28: /home/arctic is drwx------ and
+        `users.users.<name>.homeMode` defaults to "700", so the separation is
+        real without setting anything extra.
+
+        WHAT IT IS NOT, AND DO NOT CONFUSE THE TWO: this is not a sandbox and
+        not a security boundary against malware. Both accounts share one
+        kernel, one GPU driver, one display stack and one set of setuid
+        binaries. It defends your FILES from a nosy or badly-behaved app. It
+        does not contain code that is actively trying to escape, and nothing
+        here helps if something runs as root. For genuinely untrusted
+        binaries the answer is a disposable VM or another machine, not this.
+
+        `extraGroups` is deliberately not an option here, and the accounts get
+        NO supplementary groups at all. Each omission is load-bearing:
+          - wheel        no sudo, so no path to root
+          - ydotool      /run/ydotoold/socket is srw-rw---- root:ydotool
+                         (measured), so input injection is unreachable
+          - networkmanager  cannot rewrite this host's networking
+          - libvirtd, kvm   cannot reach VMs or /dev/kvm
+          - video, render, input  NOT needed for a working desktop: logind
+                         hands device ACLs to the ACTIVE seat session, which
+                         is why /dev/uinput shows `user:arctic:rw-` as an ACL
+                         rather than a group grant. Adding these would hand
+                         the account permanent device access it does not need.
+
+        Disposable by design — see README for the quarantine and teardown
+        runbook. Nothing else in this config references these names, so
+        removing an entry and rebuilding is a complete removal of the
+        declaration
+      '';
+      type = lib.types.attrsOf (
+        lib.types.submodule (
+          { name, ... }:
+          {
+            options.description = lib.mkOption {
+              type = lib.types.str;
+              default = name;
+              description = "GECOS name, as the SDDM user list shows it.";
+            };
+          }
+        )
+      );
+    };
+
     mutableUsers = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -77,10 +134,33 @@ in
   config = lib.mkIf cfg.enable {
     users.mutableUsers = cfg.mutableUsers;
 
-    users.users.${cfg.primary.name} = {
-      isNormalUser = true;
-      inherit (cfg.primary) description shell extraGroups hashedPassword hashedPasswordFile;
-    };
+    assertions = [
+      {
+        assertion = !(lib.hasAttr cfg.primary.name cfg.isolated);
+        message =
+          "arctic.core.users.isolated must not redeclare the primary user "
+          + ''"${cfg.primary.name}".'';
+      }
+    ];
+
+    users.users = {
+      ${cfg.primary.name} = {
+        isNormalUser = true;
+        inherit (cfg.primary) description shell extraGroups hashedPassword hashedPasswordFile;
+      };
+    }
+    # No shell set, so these fall to users.defaultUserShell (bash). Pointing
+    # them at pkgs.fish would give a login shell whose interactive config is
+    # built by home-manager for the primary user only — a shell that loads
+    # nothing, which looks broken rather than minimal.
+    //
+      lib.mapAttrs
+        (_name: u: {
+          isNormalUser = true;
+          inherit (u) description;
+          extraGroups = [ ];
+        })
+        cfg.isolated;
 
     # On the RUNNING machine this is harmless — mutableUsers = true means the
     # password set by `passwd` is already in /etc/shadow and is left alone.

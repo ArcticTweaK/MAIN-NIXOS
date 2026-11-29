@@ -366,6 +366,105 @@ MangoHud -> 1% lows unchanged
 
 ---
 
+## The disposable play account
+
+`arctic.core.users.isolated` declares extra unprivileged logins — currently
+`roblox-play`, which keeps Sober's credentials and app state out of
+`/home/arctic/.var/app`. Read the option docs before trusting it with
+anything: it separates **files**, not processes. Same kernel, same GPU driver,
+no sudo. It is not a sandbox and does not contain hostile code.
+
+### Daily use
+
+Nothing to install. Sober is a **system** Flatpak (`flatpak list --system`
+shows it), so every account on the host can already run it:
+
+```bash
+flatpak run org.vinegarhq.Sober
+```
+
+Do not `flatpak install --user` it in that account — that duplicates ~2 GiB
+for no benefit and puts an undeclared install on a host where
+`arctic.apps.flatpak.uninstallUnmanaged = true`.
+
+Switch accounts at the SDDM greeter, not with `su`: the point is a separate
+Plasma session with its own `/run/user/<uid>`.
+
+### Prove the isolation actually holds
+
+Run from your own shell. `$HOME` expands before `sudo` does, which is the
+point — it passes *your* path to the other account:
+
+```bash
+sudo -u roblox-play -- ls -a -- "$HOME"      # expect: Permission denied
+```
+
+`Permission denied` is the pass condition. If it lists your files, stop and
+fix `/home/arctic` (it should be `drwx------`; `homeMode` defaults to `700`).
+
+### If that account is compromised
+
+Order matters. Containment first, then credentials, then recovery.
+
+```bash
+# 1. Cut the network at the machine — unplug Ethernet, kill Wi-Fi.
+#    Use a different device for anything sensitive from here on.
+
+# 2. Stop its sessions and keep them from coming back at boot.
+sudo loginctl disable-linger roblox-play
+sudo loginctl terminate-user roblox-play
+
+# 3. See what it was doing before you destroy the evidence.
+ps -u roblox-play -o pid,etime,cmd
+sudo journalctl _UID="$(id -u roblox-play)" --since "-3 days" --no-pager | tail -100
+
+# 4. Scan the home before deleting it. clamav is already enabled here.
+sudo freshclam
+sudo clamscan -ri /home/roblox-play
+```
+
+Then rotate credentials **from a clean device** — Roblox first, then any
+email or other account that was signed into inside that session. Changing a
+password on the possibly-compromised machine defeats the purpose.
+
+**Quarantine and rebuild the account** (keeps the evidence, gives a fresh
+home). `mktemp -d` here creates a root-owned `0700` directory, so the
+quarantined files stop being reachable by that uid:
+
+```bash
+quarantine=$(sudo mktemp -d /home/.roblox-quarantine.XXXXXX) \
+  && sudo mv -- /home/roblox-play "$quarantine/" \
+  && sudo nixos-rebuild switch --flake .#arctic
+```
+
+The rebuild recreates `/home/roblox-play` empty, because the declaration is
+still in `hosts/arctic/default.nix`. Set a new password with
+`sudo passwd roblox-play`.
+
+**Delete it permanently** — remove the `roblox-play` entry from
+`users.isolated` in `hosts/arctic/default.nix`, then:
+
+```bash
+sudo nixos-rebuild switch --flake .#arctic   # drops the account
+sudo rm -rf /home/roblox-play                # NixOS does not remove homes
+```
+
+Deleting the declaration does **not** delete the home directory; that second
+command is the part people forget. Check for leftovers afterwards with
+`ls -la /home` and `getent passwd roblox-play` (expect no output).
+
+### When deleting the account is NOT enough
+
+If anything ran with `sudo`, reached `/home/arctic`, or you cannot establish
+where it ran, treat the whole machine as compromised. A generation rollback
+will **not** help: it swaps `/nix/store` paths and `/etc`, and leaves every
+writable location — `/home` included — exactly as it was. `/.snapshots` is
+empty on this host, so there is no btrfs snapshot to fall back to either.
+Reinstall from trusted media (Phase 0 onward) and restore from a known-good
+backup.
+
+---
+
 ## Notes on deliberate choices
 
 Things that look like omissions but are not. Each is explained where it lives.

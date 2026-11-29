@@ -164,6 +164,13 @@ in
       enable = true;
       inherit (cfg) pkiBundle;
 
+      # Read from the boot module rather than declared again here. lanzaboote
+      # replaces systemd-boot outright, so its own configurationLimit is the
+      # only one that takes effect once Secure Boot is on — the number belongs
+      # to the bootloader question, not the Secure Boot question, and stating
+      # it twice is how the two drift apart.
+      inherit (config.arctic.core.boot) configurationLimit;
+
       autoGenerateKeys.enable = cfg.autoProvision;
 
       autoEnrollKeys = lib.mkIf cfg.autoProvision {

@@ -24,12 +24,36 @@
       # or Chromium build take the whole machine down with it.
       boot.tmpfsSize = "50%";
 
+      # Three entries in the boot menu, matching the three generations kept
+      # below. The ESP is 1 GB and every entry is a signed kernel+initrd
+      # bundle, so this is the half that actually constrains /boot.
+      boot.configurationLimit = 3;
+
       nix = {
         # root ONLY. A trusted user can set post-build-hook/builders per
         # invocation (the daemon runs them as root) and import unsigned paths
         # into the store, which makes "trusted" a synonym for root.
         # nixos-rebuild is unaffected — it already runs under sudo.
         trustedUsers = [ "root" ];
+
+        # Keep three system generations, no more. Chosen deliberately on
+        # 2026-11-03 over the stock age rule, which had been letting a week of
+        # daily rebuilds pile up.
+        #
+        # keepDays is NULL on purpose, not forgotten: with both rules armed,
+        # whichever is stricter wins on any given day and the retention you
+        # actually get stops being predictable from reading this file. One
+        # policy, stated once.
+        #
+        # The trade, stated plainly: three is a thin rollback window. A bad
+        # build plus two more rebuilds and the last generation known to boot is
+        # gone — which on this host means the last one known to boot UNDER
+        # SECURE BOOT. Disk is not the constraint that forced this (710 GB
+        # free); tidiness is. Raise it if a rebuild ever strands you.
+        gc = {
+          keepGenerations = 3;
+          keepDays = null;
+        };
 
         permittedInsecurePackages = [
           # Required by pkgs.ventoy-full-qt, which ships prebuilt binary blobs
@@ -41,11 +65,16 @@
           # needs a comment like this one, or it outlives its reason.
           #
           # The version is part of the string, so every nixpkgs bump that moves
-          # ventoy breaks the rebuild until this line is bumped with it. That is
-          # the mechanism working as intended: it forces the exception to be
-          # re-granted deliberately rather than inherited forever.
-          # 1.1.12 -> 1.1.17 on the 2026-09-17 flake update.
-          "ventoy-qt5-1.1.17"
+          # ventoy breaks the rebuild until this line is bumped with it.
+          #   1.1.12 -> 1.1.17   2026-09-17 flake update
+          #   1.1.17 -> 1.1.18   2026-10-21 flake update
+          # Three breakages in five weeks says the "deliberate re-grant" this
+          # was supposed to force is not happening — the version gets bumped to
+          # clear the error, which is inheritance with extra steps. If it goes
+          # again, derive the string from the package version in core/nix.nix
+          # instead of hardcoding it here, and keep the judgement in the
+          # usbTooling toggle where it belongs.
+          "ventoy-qt5-1.1.18"
         ];
       };
 
@@ -89,6 +118,19 @@
         hashedPassword = null;
       };
 
+      # Disposable play account, added 2026-11-28. Keeps Roblox/Sober — a
+      # closed-source client this config cannot audit — out of /home/arctic
+      # and out of the primary user's ~/.var/app, so its credentials and app
+      # state are not mine. Gets NO groups; see the option docs for why each
+      # omission matters.
+      #
+      # Deliberately NOT a security sandbox: same kernel, same GPU driver.
+      # It protects my FILES, not the machine. Delete it with the README
+      # runbook whenever it has served its purpose.
+      users.isolated = {
+        roblox-play.description = "Roblox Play";
+      };
+
       packages.database = true; # postgresql
       hardware.android = true; # adb / fastboot / MTP udev
     };
@@ -100,12 +142,131 @@
       xserver = true; # keeps an X11 fallback session at the SDDM greeter
       audio.lowLatency = true;
 
+      # black login screen, matching the black desktop wallpaper. NOT
+      # cosmetic: the stock greeter was rendering WHITE because the Breeze
+      # wallpaper override in overlays/default.nix deletes the image its
+      # theme.conf points at. Set 2026-11-28 — see the option docs.
+      greeterBackground = "#000000";
+
+      # ON since 2026-11-28, the day roblox-play was added. Without it the
+      # greeter is a username TEXT BOX pre-filled with the last user, so the
+      # second account's password gets checked against the first one and the
+      # greeter just says the password is wrong. See the option docs.
+      greeterUserList = true;
+
+      # Composite the cursor instead of using the GPU's hardware cursor plane.
+      #
+      # ON because of DP-4, the 270°-rotated panel. On 2026-11-07 the pointer
+      # was landing far from where it was drawn on that screen while EVERY
+      # software check reported a correct layout: kscreen-doctor geometry,
+      # plasmashell's screenGeometry, the desktop-to-screen mapping, a
+      # full-desktop screenshot, and the reconciliation unit, which saw nothing
+      # wrong and correctly did nothing. A hardware cursor is a separate
+      # scanout plane below all of that, and the NVIDIA display engine does not
+      # reliably apply the output's rotation to it.
+      #
+      # Costs an independently-updated cursor; it now redraws with the frame.
+      # Imperceptible at 240/165 Hz. Turn off to re-test after a driver bump —
+      # currently 595.112.07 on an RTX 3070 Ti.
+      wayland.softwareCursor = true;
+
+      # ── Monitor layout ────────────────────────────────────────────────────
+      #  Declared here because EDID hashes and connector names are facts about
+      #  THIS pair of panels and meaningless anywhere else. Both halves of the
+      #  display-race fix read this one list: the greeter config (system) and
+      #  the reconciliation unit (home). See modules/nixos/desktop/displays.nix
+      #  for the diagnosis of the race itself.
+      #
+      #  Values copied out of a WORKING ~/.config/kwinoutputconfig.json on
+      #  2026-11-02, not hand-written. ORDER MATTERS — KWin's "setups" section
+      #  references these by index, so append, never insert.
+      displays = {
+        enable = true;
+        reconcile = true; # the safety net; see the option docs for retiring it
+
+        outputs = [
+          {
+            # The main monitor. AOC, landscape, 240 Hz.
+            connectorName = "DP-3";
+            edidHash = "9f7aa6e0654c4fd7cff411a5427c7ebe";
+            edidIdentifier = "AOC 46160 2716 49 2025 0";
+            transform = "Normal";
+            width = 2560;
+            height = 1440;
+
+            # y = 1120, NOT 0. This bottom-aligns the landscape panel with the
+            # portrait one beside it (1120 + 1440 = 2560), which is what makes
+            # the cursor cross between them at the right height. Looks like a
+            # magic number; it is the one value that makes the two screens line
+            # up physically.
+            x = 1440;
+            y = 1120;
+            priority = 1; # primary -> Plasma screen 0
+
+            # Already Never in KWin's own config, and this panel has never
+            # shown the shift. Stated rather than left to the default so the
+            # contrast with DP-4 below is visible in one place.
+            vrrPolicy = "Never";
+          }
+          {
+            # The vertical panel on the LEFT. Gigabyte, physically rotated, so
+            # a native 2560x1440 presents as 1440x2560.
+            connectorName = "DP-4";
+            edidHash = "636b06730d97583e71399f76c6571171";
+            edidIdentifier = "GBT 12806 16843009 34 2021 0";
+
+            # KWin's vocabulary. kscreen-doctor calls this same rotation
+            # "right" and reports it as "Rotation: 8" — three names for one
+            # thing, which is why the module maps between them.
+            transform = "Rotated270";
+            width = 2560; # native, BEFORE rotation
+            height = 1440;
+            x = 0;
+            y = 0;
+            priority = 2; # -> Plasma screen 1
+
+            # THE CURRENT SUSPECT for the intermittent image shift on this
+            # panel. KWin had it on Automatic here and Never on DP-3, and that
+            # was the only configuration difference between the monitor that
+            # fails and the one that never has — everything else, mode included,
+            # read identically on a good boot and a bad one.
+            #
+            # Greeter-side only; the session value must also be set in System
+            # Settings -> Display -> Adaptive Sync. See the option docs.
+            # Unproven: the fault is intermittent and cleared by a cold boot, so
+            # confirming this needs a run of normal use, not a single test.
+            vrrPolicy = "Never";
+          }
+        ];
+      };
+
+      # Added 2026-10-05, for AirPods. Paired with disableBluetooth = false
+      # above — both halves or neither, and the module asserts it.
+      #
+      # Everything else is left at the module defaults on purpose, and the
+      # defaults are the interesting part:
+      #   powerOnBoot         false — stack present, radio quiet until asked
+      #   batteryReporting    true  — BlueZ Experimental, the only way the
+      #                               headset battery reaches the Plasma applet
+      #   autoSwitchToHeadset false — keeps AAC quality instead of dropping to
+      #                               HFP the moment anything opens a mic
+      # Turn the last one on if you want the AirPods microphone.
+      bluetooth.enable = true;
+
       # Theme ASSETS. The selection lives in arctic.plasma.theme.* at the
       # bottom of this file — a theme needs both halves or Plasma silently
       # falls back to Breeze.
       themes = {
         icons = true; # Papirus (selected) + candy-icons
         cursors = true; # WhiteSur-cursors (selected)
+
+        # Both OFF: this desktop uses one solid-black wallpaper and the picker
+        # should show that and nothing else. These are the only two of the
+        # three stock sources that can be removed without rebuilding a
+        # load-bearing package — `Next` from breeze stays, and is the one
+        # remaining entry beside the black one.
+        stockWallpapers = false; # drops 38 from plasma-workspace-wallpapers
+        whiteSurWallpapers = false; # drops the 3 inside whitesur-kde
 
         # The Sweet family as nixpkgs has it — base Sweet-Dark only. It does
         # NOT contain the Ambar Blue variants this desktop actually uses, so
@@ -197,13 +358,31 @@
         blacklistModules = true;
         ipv6PrivacyExtensions = true;
 
-        # This box has been on Ethernet since it was built. Blacklisting the
-        # two radio drivers is what Plasma's airplane mode only appears to do:
-        # that toggle left hci0 powered, because it reaches Bluetooth through
-        # a bluetoothd this host does not run. Reversible without a rebuild —
-        # see the option docs. Note this makes manager.wifiMacAddress below
-        # inert; it is kept so the policy is still recorded for other hosts.
-        disableRadios = true;
+        # Was one `disableRadios = true`. Split 2026-10-05 because the two
+        # radios stopped wanting the same answer, and one switch over two
+        # devices could only ever give them one.
+        #
+        # WiFi stays blacklisted: this box has been on Ethernet since it was
+        # built, and blacklisting the driver is what Plasma's airplane mode only
+        # appears to do. Reversible without a rebuild — see the option docs.
+        # This is also what makes manager.wifiMacAddress below inert; that is
+        # kept so the policy is still recorded for other hosts.
+        disableWifi = true;
+
+        # Bluetooth is now DELIBERATELY NOT blacklisted, which is a reversal of
+        # the posture above and should be read as one. The AX201's Bluetooth
+        # side (8087:0026) is wanted for a headset, so the driver has to load.
+        #
+        # What that costs, stated plainly: an always-listening radio is attack
+        # surface that was previously zero, and this is the one hardening
+        # decision on this host that got weaker rather than stronger. It is
+        # bounded by desktop.bluetooth.powerOnBoot staying false — the stack is
+        # present, the radio is not transmitting until asked.
+        #
+        # To undo completely: set this true AND desktop.bluetooth.enable false.
+        # Setting only one of the two is the combination the assertion in
+        # desktop/bluetooth.nix exists to catch.
+        disableBluetooth = false;
 
         # 16 = sync only. NOT 0: with NVIDIA + Wayland, Alt+SysRq is the only
         # clean way out of a wedged compositor, and cutting power to btrfs is
@@ -300,6 +479,7 @@
       podman.enable = true;
       podman.dockerCompat = true; # `docker` and `docker compose` still work
       libvirt.enable = true;
+      libvirt.isolatedGuests = true;
     };
 
     # ── Applications ────────────────────────────────────────────────────────
@@ -349,6 +529,11 @@
         # Pinokio. Added 2026-09-17. The launcher is pinned by the store path;
         # everything it goes on to install is not — see the option docs.
         ai = true;
+
+        # Official ChatGPT desktop app. Added 2026-11-27. Unfree, and a
+        # prebuilt .deb from OpenAI rather than a source build — if it ever
+        # fails to fetch, bump flake.lock rather than looking here.
+        chatgpt = true;
       };
       media = {
         enable = true;
@@ -438,21 +623,26 @@
         # and WhiteSur ship Kvantum styles if you want to change that — turn on
         # the family in desktop/themes.nix and name it here.
 
-        # Per-screen wallpaper, indexed by Plasma SCREEN NUMBER (not connector).
-        # Verified against this machine with `kscreen-doctor -o`:
+        # ONE path, not a list, and that is the whole point: plasma-manager
+        # assigns a bare path inside its `for (const desktop of desktops())`
+        # loop, so it lands on EVERY screen. A list would index by
+        # `images[desktop.screen]` instead and would have to be kept in step
+        # with monitor count and priority order forever.
         #
-        #   screen 0 = DP-3, priority 1, 2560x1440@240, rotation normal
-        #              -> the main monitor. basement.jpg
-        #   screen 1 = DP-4, priority 2, 2560x1440@165, rotation 8 (270°),
-        #              geometry 0,0 1440x2560 -> the vertical panel on the LEFT.
-        #              blackhole-abyss, whose 3838x7890 is natively portrait.
+        # So this needs no per-screen mapping and no `kscreen-doctor -o` check,
+        # which is what the previous two-element list required: screen 0 = DP-3
+        # (2560x1440@240, landscape) got basement.jpg, screen 1 = DP-4 (rotated
+        # 270°, so 1440x2560 portrait) got blackhole-abyss. Both are now black.
         #
-        # If the wallpapers ever swap monitors the priorities changed — re-run
-        # kscreen-doctor and reorder this list rather than editing anything else.
-        wallpaper = [
-          ../../assets/wallpapers/basement.jpg
-          ../../assets/wallpapers/blackhole-abyss-wallpaper.jpg
-        ];
+        # The image is 2560x1440 landscape and one of the monitors is portrait.
+        # Irrelevant here and only here: the file is uniformly black, so every
+        # FillMode — scaled, cropped, stretched, centred — produces the same
+        # result. Do NOT copy this path for a wallpaper with actual content, or
+        # the portrait screen gets a cropped or letterboxed landscape image.
+        #
+        # Plug in a third monitor and it is black too, with no edit. That is
+        # the property the list form did not have.
+        wallpaper = ../../assets/wallpapers/FULL-2560x1440-BLACK-WALLPAPER.jpg;
       };
 
       cursor = {

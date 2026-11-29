@@ -2,6 +2,11 @@
 
 let
   cfg = config.arctic.core.nix;
+
+  # Passed to nix-collect-garbage, which only understands AGE. The COUNT limit
+  # is a separate step below, because nix-collect-garbage has no flag for it —
+  # `--delete-generations` is a nix-env operation, not a GC one.
+  gcOptions = lib.optionalString (cfg.gc.keepDays != null) "--delete-older-than ${toString cfg.gc.keepDays}d";
 in
 {
   options.arctic.core.nix = {
@@ -53,9 +58,49 @@ in
         default = "weekly";
       };
       keepDays = lib.mkOption {
-        type = lib.types.int;
+        type = lib.types.nullOr lib.types.int;
         default = 7;
-        description = "Generations younger than this survive GC. This is also your rollback window.";
+        description = ''
+          Age limit: generations younger than this survive GC.
+
+          `null` disables the age rule entirely, which is what you want if
+          `keepGenerations` is doing the work — two policies trimming the same
+          profile is hard to reason about, and the stricter one silently wins.
+
+          Nullable rather than "set it very high" so that turning the rule OFF
+          is visible in the manifest instead of being inferred from a number.
+        '';
+      };
+
+      keepGenerations = lib.mkOption {
+        type = lib.types.nullOr lib.types.int;
+        default = null;
+        example = 3;
+        description = ''
+          Count limit: keep only this many system generations, newest first.
+
+          `null` (the default) means no count limit — age alone decides.
+
+          This cannot go through `nix.gc.options`. `nix-collect-garbage` accepts
+          only `--delete-old` and `--delete-older-than`; deleting by COUNT is
+          `nix-env --delete-generations +N`, a different command on a different
+          profile. So this runs as an ExecStartPre on the existing nix-gc
+          service rather than as its own timer — one schedule, one log, and the
+          trim always happens before the collection that makes it effective.
+
+          `+N` keeps the N most recent generations and never deletes the running
+          one. Deleted generations also have to leave the BOOT MENU, or the
+          firmware offers entries whose store paths are gone; ExecStartPost
+          re-runs `switch-to-configuration boot` to rewrite (and, under Secure
+          Boot, re-sign) the entries. Pair it with
+          `arctic.core.boot.configurationLimit` so the menu never grows past
+          this either.
+
+          THIS IS YOUR ROLLBACK WINDOW. At 3, a bad build plus two more rebuilds
+          is enough to lose the last generation you knew was good — and on this
+          host "known good" includes "boots with Secure Boot". Low numbers are a
+          disk-space trade, and this machine has 710 GB free.
+        '';
       };
     };
   };
@@ -86,7 +131,29 @@ in
     nix.gc = lib.mkIf cfg.gc.enable {
       automatic = true;
       dates = cfg.gc.dates;
-      options = "--delete-older-than ${toString cfg.gc.keepDays}d";
+      options = gcOptions;
+    };
+
+    # The count limit, bolted onto the GC service rather than given its own
+    # timer. Order matters and is the reason this is not two units: trimming
+    # generations only frees disk once the collection runs, and collecting
+    # before trimming would keep everything the old generations still root.
+    systemd.services.nix-gc = lib.mkIf (cfg.gc.enable && cfg.gc.keepGenerations != null) {
+      serviceConfig = {
+        ExecStartPre = [
+          (
+            "${config.nix.package}/bin/nix-env --profile /nix/var/nix/profiles/system "
+            + "--delete-generations +${toString cfg.gc.keepGenerations}"
+          )
+        ];
+
+        # Generations are gone from the profile but their boot entries are not.
+        # Rewriting them here keeps the menu honest; under lanzaboote this also
+        # re-signs, which is why it runs as part of the same root service and
+        # not from a user's shell. `-` so a bootloader hiccup reports without
+        # failing a garbage collection that already succeeded.
+        ExecStartPost = [ "-/run/current-system/bin/switch-to-configuration boot" ];
+      };
     };
   };
 }

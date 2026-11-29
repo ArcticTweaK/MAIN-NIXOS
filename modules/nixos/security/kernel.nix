@@ -5,23 +5,50 @@ let
   virt = config.arctic.virt.libvirt.enable;
 in
 {
+  # `disableRadios` was ONE switch over TWO radios, so there was no way to keep
+  # the WiFi side dark while bringing Bluetooth up — which is exactly what this
+  # host needed. Removed rather than aliased: an alias would have had to pick one
+  # of the two meanings and would have been wrong half the time.
+  imports = [
+    (lib.mkRemovedOptionModule [ "arctic" "security" "kernel" "disableRadios" ] ''
+      Split into arctic.security.kernel.disableWifi and
+      arctic.security.kernel.disableBluetooth, because the two radios are now
+      controlled independently. The old `disableRadios = true` is exactly
+      `disableWifi = true; disableBluetooth = true;`.
+    '')
+  ];
+
   options.arctic.security.kernel = {
     hardenSysctl = lib.mkEnableOption "hardened sysctl values" // { default = true; };
     hardenParams = lib.mkEnableOption "hardened boot.kernelParams" // { default = true; };
     blacklistModules = lib.mkEnableOption "blacklisting rarely-used protocol/filesystem modules" // { default = true; };
 
-    disableRadios = lib.mkEnableOption ''
-      blacklisting the WiFi and Bluetooth drivers outright.
+    disableWifi = lib.mkEnableOption ''
+      blacklisting the WiFi driver outright (iwlwifi, and iwlmvm with it).
 
       Off by default, unlike blacklistModules above: that list is safe
       anywhere, this one is a statement about a specific machine. Correct for
       a desktop that lives on Ethernet, wrong for anything that leaves the
       desk — so it is opted into per host, never assumed.
 
-      This is what Plasma's airplane mode only looks like it does. That toggle
-      drives NetworkManager for WiFi and BlueZ for Bluetooth, so on a host with
-      no bluetoothd the Bluetooth half silently no-ops: `nmcli radio all` reads
-      disabled while `rfkill list` still shows hci0 unblocked and powered
+      This is what Plasma's airplane mode only looks like it does for WiFi:
+      that toggle drives NetworkManager, which leaves the driver loaded and the
+      radio present — `nmcli radio all` reads disabled while the hardware is
+      still there to be re-enabled by anything that can talk to NetworkManager
+    '';
+
+    disableBluetooth = lib.mkEnableOption ''
+      blacklisting the Bluetooth driver outright (btusb).
+
+      Same reasoning as disableWifi, and the same per-host opt-in — but note
+      the two are genuinely independent, which is why they are two options.
+      A desktop on Ethernet that still wants a Bluetooth headset wants
+      disableWifi on and this one OFF.
+
+      Leaving this ON while arctic.desktop.bluetooth.enable is also on is the
+      one combination that looks like it works and does not: bluetoothd starts
+      happily, finds no adapter, and every pairing attempt fails with no useful
+      error. There is an assertion against it in desktop/bluetooth.nix
     '';
 
     sysrq = lib.mkOption {
@@ -220,10 +247,9 @@ in
     })
 
     # ── radios ─────────────────────────────────────────────────────────────
-    (lib.mkIf cfg.disableRadios {
+    (lib.mkIf cfg.disableWifi {
       boot.blacklistedKernelModules = [
         "iwlwifi" # CNVi WiFi; iwlmvm is loaded by it and dies with it
-        "btusb" # the AX201's Bluetooth side, which sits on USB 8087:0026
       ];
 
       # Recovery does NOT need a rebuild. NixOS writes a plain `blacklist` line
@@ -235,12 +261,25 @@ in
       # USB tethering is unaffected either way. That is a cdc_ncm/rndis gadget,
       # not a radio, and it never touches rfkill — so the common "I need mobile
       # data" case does not require undoing any of this.
-
-      # NOT blacklisted, because neither is a radio:
-      #   hid-logitech-hidpp  the Unifying/Lightspeed receiver is proprietary
-      #                       2.4 GHz over its own dongle, not Bluetooth
-      #   snd-usb-audio       likewise for the Arctis Pro Wireless base station
     })
+
+    (lib.mkIf cfg.disableBluetooth {
+      boot.blacklistedKernelModules = [
+        "btusb" # the AX201's Bluetooth side, which sits on USB 8087:0026
+      ];
+
+      # Same escape hatch as the WiFi side — `sudo modprobe btusb` brings the
+      # adapter back without a rebuild. That is a way to TEST the radio, not a
+      # way to use it: with no bluetoothd there is still nothing to pair with.
+      # Pairing needs arctic.desktop.bluetooth.enable, which cannot be on at
+      # the same time as this (asserted in desktop/bluetooth.nix).
+    })
+
+    # NOT blacklisted by either of the two above, because neither is a radio:
+    #   hid-logitech-hidpp  the Unifying/Lightspeed receiver is proprietary
+    #                       2.4 GHz over its own dongle, not Bluetooth
+    #   snd-usb-audio       likewise for the Arctis Pro Wireless base station
+    # Both keep working with every radio blacklisted.
 
     # ── assertions ─────────────────────────────────────────────────────────
     {

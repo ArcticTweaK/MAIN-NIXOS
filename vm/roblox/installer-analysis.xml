@@ -1,0 +1,33 @@
+<domain type='kvm'>
+  <name>installer-analysis</name>
+  <memory unit='MiB'>4096</memory><currentMemory unit='MiB'>4096</currentMemory>
+  <vcpu placement='static'>2</vcpu>
+  <os><type arch='x86_64' machine='q35'>hvm</type><boot dev='hd'/><boot dev='cdrom'/><bootmenu enable='yes'/></os>
+  <features><acpi/><apic/></features>
+  <cpu mode='host-passthrough' check='none' migratable='off'/>
+  <clock offset='utc'/>
+  <on_poweroff>destroy</on_poweroff><on_reboot>restart</on_reboot><on_crash>destroy</on_crash>
+  <devices>
+    <emulator>/run/libvirt/nix-emulators/qemu-system-x86_64</emulator>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2'/>
+      <source file='/var/lib/libvirt/images/installer-analysis.qcow2'/><target dev='vda' bus='virtio'/>
+    </disk>
+    <disk type='file' device='cdrom'>
+      <driver name='qemu' type='raw'/>
+      <source file='/var/lib/libvirt/images/ubuntu-desktop.iso'/><target dev='sda' bus='sata'/><readonly/>
+    </disk>
+    <controller type='usb' model='none'/>
+    <input type='tablet' bus='virtio'/><input type='keyboard' bus='virtio'/>
+    <!-- Deliberately no network interface, including during sample execution. -->
+    <graphics type='spice'>
+      <listen type='none'/>
+      <clipboard copypaste='no'/><filetransfer enable='no'/>
+      <gl enable='no'/>
+    </graphics>
+    <video><model type='virtio' heads='1' primary='yes'><acceleration accel3d='no'/></model></video>
+    <!-- No SPICE agent channel, redirdev, filesystem, hostdev, guest-agent or vsock. -->
+    <memballoon model='none'/>
+    <rng model='virtio'><backend model='random'>/dev/urandom</backend></rng>
+  </devices>
+</domain>

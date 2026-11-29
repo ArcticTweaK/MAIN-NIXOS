@@ -25,6 +25,19 @@
 
 let
   cfg = config.arctic.desktop.themes;
+
+  # whitesur-kde with its bundled wallpapers removed. overrideAttrs rather than
+  # a copy, so the Plasma style / Aurorae / colour schemes it is actually
+  # installed for stay byte-identical; only share/wallpapers goes.
+  whiteSurPkg =
+    if cfg.whiteSurWallpapers then
+      pkgs.whitesur-kde
+    else
+      pkgs.whitesur-kde.overrideAttrs (old: {
+        postInstall = (old.postInstall or "") + ''
+          rm -rf "$out/share/wallpapers"
+        '';
+      });
 in
 {
   options.arctic.desktop.themes = {
@@ -63,6 +76,52 @@ in
       not cover it
     '';
 
+    stockWallpapers = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Ship Plasma's bundled wallpaper collection.
+
+        On (the default, matching stock Plasma) the picker lists the ~38
+        wallpapers from `plasma-workspace-wallpapers` — Altai, Cascade, Flying
+        Konqui and the rest.
+
+        Off strips that package from the desktop, which is the ONLY way to get
+        them out of the picker: they are files inside a store path, not entries
+        in a list, so System Settings offers no delete for them and a
+        right-click cannot remove them. Nothing selects them, so removing them
+        changes nothing but the picker and the closure.
+
+        What this does NOT remove, because they live in other packages:
+          - `Next` (its metadata calls it `Hanabi`), from `breeze`. Handled
+            instead by the Breeze override in overlays/default.nix, which is
+            unconditional and expensive — read the cost note there before
+            assuming it is free. It cannot be done from here: excludePackages
+            can drop a package, but Breeze has to stay, and no module can
+            change what is inside a store path.
+          - `WhiteSur`, `WhiteSur-dark`, `WhiteSur-light`, from `whitesur-kde`
+            — see `whiteSur` below, and `whiteSurWallpapers` to drop just those.
+
+        Wallpapers installed BY HAND into ~/.local/share/wallpapers are also
+        untouched — see this file's header.
+      '';
+    };
+
+    whiteSurWallpapers = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Keep the three wallpapers bundled inside `whitesur-kde`.
+
+        Off rewrites the package without its `share/wallpapers`, keeping the
+        Plasma style, Aurorae decoration and colour schemes that are the reason
+        it is installed. Cheap: that package only copies files, so this costs a
+        re-copy rather than a compile.
+
+        Only meaningful while `whiteSur` is on.
+      '';
+    };
+
     whiteSur = lib.mkEnableOption ''
       the WhiteSur theme family (`whitesur-kde` + `whitesur-icon-theme`).
 
@@ -87,6 +146,13 @@ in
   };
 
   config = lib.mkIf (config.arctic.desktop.enable && cfg.enable) {
+    # plasma-workspace-wallpapers is installed by the plasma6 module, not by
+    # this file, so it cannot be dropped by leaving it out of a list — it has
+    # to be excluded explicitly. This is the supported hook for exactly that.
+    environment.plasma6.excludePackages = lib.optionals (!cfg.stockWallpapers) [
+      pkgs.kdePackages.plasma-workspace-wallpapers
+    ];
+
     environment.systemPackages =
       lib.optionals cfg.icons [
         # Moved here from apps/utilities.nix — an icon theme is a theme, not a
@@ -101,7 +167,7 @@ in
         pkgs.sweet-nova
       ]
       ++ lib.optionals cfg.whiteSur [
-        pkgs.whitesur-kde
+        whiteSurPkg
         pkgs.whitesur-icon-theme
       ]
       ++ lib.optionals cfg.vendored [

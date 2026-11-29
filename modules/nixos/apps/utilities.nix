@@ -23,7 +23,7 @@ in
     '';
 
     usbTooling = lib.mkEnableOption "bootable-USB creation (ventoy)";
-    automation = lib.mkEnableOption "input automation (ydotool, macros)";
+    automation = lib.mkEnableOption "input automation (ydotool, macros, autoclicker)";
   };
 
   config = lib.mkIf cfg.enable {
@@ -67,7 +67,32 @@ in
       ventoy-full-qt
     ]
     ++ lib.optionals cfg.automation [
+      # Two injection paths, deliberately both present, because they reach
+      # different things on a Wayland session:
+      #
+      #   crossmacro -> /dev/uinput. A virtual KERNEL input device, so the
+      #   events enter libinput ahead of the compositor and are
+      #   indistinguishable from a real keyboard or mouse. Reaches every
+      #   client, Wayland-native and Flatpak-sandboxed alike. Verified on
+      #   arctic 2026-11-18: `crossmacro doctor` reports input-simulator
+      #   "Linux UInput", and LEGACY direct mode works even with the
+      #   crossmacro daemon socket absent.
+      #
+      #   xclicker -> XTest, via Xlib. Upstream calls it an autoclicker "for
+      #   x11 linux desktops" and means it: XTest requests go to the X server,
+      #   which here is XWayland. Whether they become real seat input depends
+      #   on KWin choosing to globalise XWayland's XTEST, which is NOT
+      #   something any local check can confirm — `xinput list` shows a
+      #   "Virtual core XTEST pointer" on every XWayland server whether the
+      #   forwarding happens or not, so that device's presence is not evidence.
+      #
+      # The reason this matters rather than being trivia: `xlsclients -a`
+      # returns NOTHING on arctic — there are zero X11 clients, Sober included
+      # (it is a native Wayland client under bubblewrap). So xclicker has no
+      # X11 window to aim at, and only works at all if the XTEST path is
+      # globalised. Keep crossmacro as the path that is known to work.
       crossmacro
+      xclicker
     ];
   };
 }

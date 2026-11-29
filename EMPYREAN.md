@@ -16,7 +16,9 @@ It is written to be read **in full** by a machine. Nothing here is decorative.
 | `INSTALL-CARD.txt` | **crib sheet** | Printable, offline, for the reinstall itself |
 
 Last full audit of this document against the source: **2026-08-02**, at commit
-`cd2f775`.
+`cd2f775`. Partially updated **2026-10-05** for the radio split and Bluetooth
+(§01, §11, §14, §17.1, §20.5, §25, §26, §28, Appendix A); sections not listed
+there have not been re-audited since the date above.
 
 ---
 
@@ -191,13 +193,15 @@ machine:
   ram:          ~31.2 GiB  (drives boot.tmp.tmpfsSize = "50%")
   disk:         Samsung 980 PRO 1 TB NVMe
   net:          Intel I225-V ethernet (always used)
-                Intel CNVi WiFi + Bluetooth (drivers BLACKLISTED)
+                Intel CNVi WiFi (driver BLACKLISTED) + Bluetooth (ENABLED)
   displays:
-    screen 0:   DP-3, 2560x1440@240, landscape        → basement.jpg
-    screen 1:   DP-4, 2560x1440@165, rotated 270°     → blackhole-abyss.jpg
+    screen 0:   DP-3, 2560x1440@240, landscape        → solid black
+    screen 1:   DP-4, 2560x1440@165, rotated 270°     → solid black
+                (one wallpaper for every screen, since 2026-10-27)
   mouse:        Logitech wireless via Unifying receiver 046d:c547
   keyboard:     Wooting (analog)
   headset:      SteelSeries Arctis Pro Wireless (USB audio, NOT Bluetooth)
+                Apple AirPods (Bluetooth A2DP/AAC, since 2026-10-05)
   other:        Raspberry Pi Pico (RP2040) over USB/serial
 
 entrypoint:     sudo nixos-rebuild switch --flake ~/nixos-config#arctic
@@ -534,14 +538,17 @@ pkgs/
                             decoration + colour scheme. §18
   simpletux-splash/         Vendored Plasma 6 splash screen. §18
 
-assets/wallpapers/          basement.jpg  (screen 0)
-                            blackhole-abyss-wallpaper.jpg  (screen 1)
-                            nixos-wallpaper-1.png  (UNUSED — nothing references it)
+assets/wallpapers/          FULL-2560x1440-BLACK-WALLPAPER.jpg  (ALL screens)
+                            The only wallpaper in the repo. The three unused
+                            images were deleted 2026-11-02; the chooser is
+                            stripped to this one file as well (§18.6.1).
 secrets/arctic.yaml         sops-encrypted. Committed — ciphertext is safe.
                             Keys: arctic-password, root-password.
 
 nix-manage.sh               Interactive TUI: rebuild, test, update, diff,
                             generations, GC, optimise, status. Alias: `manage`.
+                            Holds no policy — reads retention off the running
+                            system so it cannot drift from the config (§24.1).
 INSTALL-CARD.txt            Printable offline reinstall crib sheet.
 README.md                   Runbook: install, recover, verify.
 EMPYREAN.md                 This file.
@@ -993,7 +1000,9 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `core.nix.permittedInsecurePackages` | nix.nix | listOf str | `[ ]` | **`[ "ventoy-qt5-1.1.12" ]`** |
 | `core.nix.gc.enable` | nix.nix | bool | **true** | — |
 | `core.nix.gc.dates` | nix.nix | str | `"weekly"` | — |
-| `core.nix.gc.keepDays` | nix.nix | int | `7` | — |
+| `core.nix.gc.keepDays` | nix.nix | nullOr int | `7` | **`null`** (age rule off) |
+| `core.nix.gc.keepGenerations` | nix.nix | nullOr int | `null` | **`3`** |
+| `core.boot.configurationLimit` | boot.nix | nullOr int | `null` | **`3`** |
 | `core.packages.enable` | packages.nix | bool | **true** | — |
 | `core.packages.devEssentials` | packages.nix | bool | **true** | — |
 | `core.packages.database` | packages.nix | bool | false | **true** |
@@ -1106,7 +1115,12 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `security.kernel.hardenSysctl` | kernel.nix | bool | **true** | true |
 | `security.kernel.hardenParams` | kernel.nix | bool | **true** | true |
 | `security.kernel.blacklistModules` | kernel.nix | bool | **true** | true |
-| `security.kernel.disableRadios` | kernel.nix | bool | false | **true** |
+| `security.kernel.disableWifi` | kernel.nix | bool | false | **true** |
+| `security.kernel.disableBluetooth` | kernel.nix | bool | false | false |
+| `desktop.bluetooth.enable` | desktop/bluetooth.nix | bool | false | **true** |
+| `desktop.bluetooth.powerOnBoot` | desktop/bluetooth.nix | bool | false | false |
+| `desktop.bluetooth.batteryReporting` | desktop/bluetooth.nix | bool | **true** | true |
+| `desktop.bluetooth.autoSwitchToHeadset` | desktop/bluetooth.nix | bool | false | false |
 | `security.kernel.sysrq` | kernel.nix | int | `16` | `16` |
 | `security.kernel.initOnFree` | kernel.nix | bool | false | false |
 | `security.kernel.ipv6PrivacyExtensions` | kernel.nix | bool | **true** | true |
@@ -1271,8 +1285,34 @@ is the narrow version of the same permission.
 `keep-outputs` / `keep-derivations` keep the build inputs of the current system
 around, so `nix develop` and post-GC rebuilds do not re-download the world.
 
-**`gc.keepDays` is also your rollback window.** Weekly GC deleting anything
-older than 7 days means generations older than a week are gone.
+**GC retention is also your rollback window.** Two independent rules, and this
+host uses only the second:
+
+| Rule | Option | Mechanism |
+|---|---|---|
+| by AGE | `gc.keepDays` | `nix-collect-garbage --delete-older-than Nd` |
+| by COUNT | `gc.keepGenerations` | `nix-env --delete-generations +N`, as an **ExecStartPre on `nix-gc`** |
+
+The split exists because `nix-collect-garbage` has no count flag at all —
+`--delete-generations` is a nix-env operation on a profile, not a GC one. Both
+hang off the one `nix-gc` timer, trim first and collect second, because
+generations are GC roots and collecting first would free nothing.
+
+**Only one should be armed.** With both set, whichever is stricter wins on any
+given day and the retention you actually get is no longer readable from the
+manifest. `keepDays` is therefore `null` here, explicitly, rather than raised
+to a number that never fires.
+
+**arctic keeps 3** (since 2026-11-03), with `core.boot.configurationLimit = 3`
+matching the boot menu. That is a thin margin: a bad build plus two rebuilds
+and the last generation known to boot — under Secure Boot — is gone. It was
+chosen for tidiness, not space; the disk is at 24%.
+
+Deleting generations also has to update the BOOT MENU, or the firmware offers
+entries whose store paths no longer exist. `ExecStartPost` re-runs
+`switch-to-configuration boot`, which rewrites and (under lanzaboote) re-signs
+the entries. Prefixed `-` so a bootloader hiccup is reported without failing a
+collection that already succeeded.
 
 ### 12.3 `arctic.core.locale` — `core/locale.nix`
 
@@ -1504,7 +1544,7 @@ it breaks DHCP reservations, port security and some ISP provisioning for
 nothing. NetworkManager also gets the `networkmanager-openvpn` plugin.
 
 > On this host the WiFi setting is **inert**, because
-> `security.kernel.disableRadios = true` blacklists `iwlwifi`. It is kept so the
+> `security.kernel.disableWifi = true` blacklists `iwlwifi`. It is kept so the
 > policy is recorded for other hosts (§14).
 
 **DNS.** Quad9 (Swiss non-profit, blocks known-malicious domains, no logging),
@@ -1703,8 +1743,26 @@ audio bell, `confirm_os_window_close = 0`.
 Keybindings cover splits (`ctrl+shift+\` / `-`), hjkl split navigation, tabs,
 font size, live opacity (`ctrl+shift+a>m` / `>l` / `>1` / `>d`), and scrollback.
 
-The `0.90` opacity is why `arctic.plasma.kwin.effects.blur` is worth having —
-blur is what makes a transparent terminal readable.
+**The `0.90` opacity is not softened by `arctic.plasma.kwin.effects.blur`**, and
+believing otherwise wastes an afternoon. KWin blurs only behind windows that
+request a blur region through the KDE Wayland protocol, and kitty does not
+implement it — verified on kitty 0.49.2:
+
+```sh
+grep -rl 'org_kde_kwin_blur' /nix/store/*kitty*/   # nothing
+```
+
+So the window behind kitty shows through **sharply and legibly**, which reads
+convincingly as a redraw bug or leftover UI — especially right after quitting
+and relaunching a full-screen TUI like `manage`, where the thing behind is
+whatever you were just reading. It is not a bug and not scrollback: under kitty
+`clear` emits `\E[H\E[2J` with no `\E[3J`, so it clears the viewport and leaves
+history intact (which is what you want — the build log stays scrollable after
+option 1).
+
+Kept at 0.90 deliberately (confirmed 2026-11-03). The only lever is kitty's own
+opacity; `ctrl+shift+a>1` goes opaque live, `>d` restores the default, neither
+needs a rebuild.
 
 ### 13.5 `arctic.home.packages` — `home/packages.nix`
 
@@ -1839,7 +1897,7 @@ inconsistency**, taken from each theme's `metadata.desktop`. Do not "fix" it.
 
 | Option | Made inert by | Kept anyway because |
 |---|---|---|
-| `arctic.network.manager.wifiMacAddress` | `security.kernel.disableRadios = true` blacklists `iwlwifi` | the policy is still recorded for other hosts |
+| `arctic.network.manager.wifiMacAddress` | `security.kernel.disableWifi = true` blacklists `iwlwifi` | the policy is still recorded for other hosts |
 | `arctic.plasma.*` | `arctic.desktop.plasma = false` would make `arctic.plasma.enable` default false | — |
 | `hosts/arctic/disko.nix` | `arctic.disk.useDisko = false` (currently **true**, so it is live) | `nix flake check` still type-checks it, and `disko-install` still reads it |
 
@@ -1858,7 +1916,9 @@ Both are list merges, so they compose without conflict — but know they exist:
 | Key | Written by | Merged as |
 |---|---|---|
 | `security.pam.loginLimits` | `security/sudo.nix` (core = 0) and `gaming/performance.nix` (nofile) | list concatenation |
-| `boot.blacklistedKernelModules` | `security/kernel.nix` (twice: `blacklistModules` and `disableRadios`) plus NixOS's own nftables handling | list concatenation |
+| `boot.blacklistedKernelModules` | `security/kernel.nix` (three times: `blacklistModules`, `disableWifi`, `disableBluetooth`) plus NixOS's own nftables handling | list concatenation |
+| `arctic.desktop.bluetooth.enable` | `arctic.security.kernel.disableBluetooth` must be false — **assertion** in `desktop/bluetooth.nix` | bluetoothd with no adapter starts cleanly and pairs nothing |
+| `arctic.desktop.bluetooth.enable` | plasma6 pulls `bluedevil`/`bluez-qt`/`openobex` gated on `hardware.bluetooth.enable` | the pairing UI appears with no package list of our own |
 | `services.udev.extraRules` | `core/hardware.nix` (android) and `gaming/peripherals.nix` (pico) | text concatenation |
 | `environment.systemPackages` | nearly every module | list concatenation |
 
@@ -1910,9 +1970,21 @@ filesystems**.
 - **`network.extraHosts`** blackholes three BattlEye endpoints
   (`paradise-s1`, `test-s1`, `paradiseenhanced-s1`). GTA V Online refuses to
   connect through them on Linux and this is the standard workaround.
-- **`security.kernel.disableRadios = true`** — this box has been on Ethernet
+- **`security.kernel.disableWifi = true`** — this box has been on Ethernet
   since it was built. This is what Plasma's airplane mode only *appears* to do
   (§20.2).
+- **`security.kernel.disableBluetooth = false` + `desktop.bluetooth.enable = true`**
+  (2026-10-05, for AirPods) — **the one decision in this ledger that loosened
+  the security posture rather than tightening it.** An always-listening radio is
+  attack surface that was previously zero. Accepted knowingly, and bounded three
+  ways: `powerOnBoot = false` so the radio is not transmitting from boot,
+  `autoSwitchToHeadset = false` so no application can silently take the
+  microphone profile, and an assertion so the half-configured state fails the
+  build instead of failing quietly. Undoing it is two values, both named in the
+  manifest comment. The option it replaced, `disableRadios`, was one switch over
+  two radios and had to be split before any of this was expressible — it is
+  `mkRemovedOptionModule`'d, so the old name errors with the migration rather
+  than silently doing nothing.
 - **`security.kernel.sysrq = 16`** (sync only), not 0 (I11).
 - **`plasma.theme` sets no `lookAndFeel`** — this desktop runs an assembled mix,
   not one Global Theme (§18.3).
@@ -2039,8 +2111,11 @@ section to consult when reasoning about behaviour rather than configuration.
 | `upower`, `power-profiles-daemon`, `udisks2`, `accounts-daemon` | plasma6 | pulled in by the desktop |
 
 **Deliberately not running:** `sshd`, `clamd` (the resident ClamAV daemon —
-§20.5), `bluetoothd`, `dockerd`, `fail2ban`, `usbguard`, `speech-dispatcher`,
-`orca`.
+§20.5), `dockerd`, `fail2ban`, `usbguard`, `speech-dispatcher`, `orca`.
+
+> `bluetoothd` **moved out of this list on 2026-10-05** when
+> `arctic.desktop.bluetooth.enable` was turned on for AirPods. It runs, but the
+> adapter is not powered at boot (`powerOnBoot = false`).
 
 ### 17.2 Timers
 
@@ -2195,7 +2270,7 @@ want to change that — turn on the family in `desktop/themes.nix` and name it.
 | Plasma Style | `Sweet-Ambar-Blue` | `sweet-ambar-blue` | **`pkgs/`** |
 | Window Decorations | `Sweet-ambar-blue` (Aurorae) | `sweet-ambar-blue` | **`pkgs/`** |
 | Splash Screen | `SimpleTuxSplash-Plasma6` | `simpletux-splash` | **`pkgs/`** |
-| Wallpapers | per-screen | `assets/wallpapers/` | this repo |
+| Wallpapers | one black image, all screens | `assets/wallpapers/` | this repo |
 | Application Style | *(unset → Plasma default)* | Kvantum styles available | — |
 
 **Every category this desktop selects is reproducible.**
@@ -2269,24 +2344,74 @@ screen 0, and so on. This is applied through Plasma's own scripting API
 imperative state that a fresh install renumbers, whereas screen numbers are
 assigned by Plasma at runtime, so this survives the reinstall.
 
+**This host now sets ONE wallpaper for every screen** (solid black, since
+2026-10-27), so none of the per-screen bookkeeping below applies to it any
+more. It is kept because the option still supports the list form and the
+mechanism is easy to get wrong.
+
+The two forms differ in plasma-manager's generated desktop script
+(`modules/workspace.nix`, `desktopScript."wallpaper_picture"`), which loops
+`for (const desktop of desktops())`:
+
+| Form | Generated assignment | Consequence |
+|---|---|---|
+| bare path | `let image = "file://…"` inside the loop | every screen, unconditionally; a new monitor is covered with no edit |
+| list | `let image = images[desktop.screen]` | indexed by screen number; coupled to monitor count and priority order forever |
+
 **Screen number is not the connector name.** Plasma numbers by display priority;
-the primary is 0. Verified on this machine with `kscreen-doctor -o`:
+the primary is 0 — `kscreen-doctor -o`, where "priority 1" is screen 0. On this
+machine screen 0 is DP-3 (2560x1440@240, landscape) and screen 1 is DP-4
+(2560x1440@165, rotation 8 / 270°, geometry 1440x2560 — the vertical panel on
+the LEFT). With the list form, if the wallpapers ever swapped monitors the
+priorities had changed: re-run `kscreen-doctor -o` and reorder the list rather
+than editing anything else. A list SHORTER than the screen count leaves the
+extra screens alone (the script's `if (image)` skips an undefined entry).
 
+> The current black image is 2560x1440 landscape while screen 1 is portrait.
+> That mismatch is harmless **only** because the file is uniformly black, so
+> every FillMode yields the same result. A wallpaper with actual content needs
+> the list form, or the portrait screen gets a cropped landscape image.
+
+### 18.6.1 Emptying the wallpaper CHOOSER (not the same job)
+
+Setting the wallpaper and controlling what the picker **offers** are unrelated
+problems with unrelated mechanisms. The picker enumerates every `wallpapers/`
+directory found on `XDG_DATA_DIRS`. Those are store paths, so there is no
+"delete" in System Settings and never will be — the only lever is changing
+which packages are present, or what is inside them.
+
+Three sources, three different removals:
+
+| Source | Count | Removed by |
+|---|---|---|
+| `plasma-workspace-wallpapers` | ~38 | `desktop.themes.stockWallpapers = false` → `environment.plasma6.excludePackages` |
+| `whitesur-kde` | 3 | `desktop.themes.whiteSurWallpapers = false` → `overrideAttrs`, a file copy, cheap |
+| `breeze` | 1 (`Next`, whose metadata calls it **Hanabi**) | `overlays/default.nix`, **`overrideScope`**, expensive |
+
+**The Breeze one is the trap.** Shadowing the attribute —
+`kdePackages // { breeze = …; }` — is the obvious fix and it does not work.
+It cleans `/run/current-system/sw/share/wallpapers`, which is *not* where the
+chooser looks. `plasmashell` is a `makeBinaryWrapper` and its `XDG_DATA_DIRS`
+is **baked in at build time** from plasma-workspace's own closure:
+
+```sh
+strings -a $(which plasmashell) | grep -o '/nix/store/.*-breeze-[0-9.]*'
+nix why-depends plasma-workspace breeze
+#   plasma-workspace.drv -> kwin.drv -> breeze.drv
 ```
-screen 0 = DP-3, priority 1, 2560x1440@240, rotation normal
-           -> the main monitor.  basement.jpg
 
-screen 1 = DP-4, priority 2, 2560x1440@165, rotation 8 (270°),
-           geometry 0,0 1440x2560 -> the vertical panel on the LEFT
-           -> blackhole-abyss-wallpaper.jpg (3838x7890, natively portrait)
-```
+Shadowing changes nothing about what plasma-workspace was **built against**, so
+the wrapper keeps pointing at stock Breeze and the tile stays. Rewriting Breeze
+must therefore rewrite kwin and plasma-workspace too — `overrideScope`.
 
-If the wallpapers ever swap monitors, the priorities changed — re-run
-`kscreen-doctor -o` and reorder the list rather than editing anything else. A
-list SHORTER than the screen count leaves the extra screens alone, so a
-two-element list stays safe if you later unplug a monitor.
-
-`assets/wallpapers/nixos-wallpaper-1.png` is present but **unreferenced**.
+> **Standing cost, accepted 2026-11-02.** 67 derivations, 80.6 MiB fetched,
+> ~12 real compiles (kwin, plasma-desktop, plasma-workspace, powerdevil,
+> kinfocenter, kdeplasma-addons, bluedevil, plasma-pa, plasma-integration,
+> plasma-browser-integration, breeze-gtk, xdg-desktop-portal-kde). It **recurs**
+> on any nixpkgs bump that changes Breeze's hash — a Qt bump is enough — with no
+> binary cache to fall back on. On a daily `nix flake update` routine (§26) this
+> periodically turns a rebuild into an hour of compiling. Deleting the block in
+> `overlays/default.nix` is the whole undo.
 
 ### 18.7 Mouse speed, specifically
 
@@ -2550,14 +2675,25 @@ blacklisted, and both used to be: `udf` (needed to mount UDF optical media and
 some game ISOs) and `thunderbolt` (this Z690 board exposes USB4/TB4 headers;
 blacklisting it silently kills those ports).
 
-**Radios (`disableRadios`, host-specific):** blacklists `iwlwifi` (CNVi WiFi —
-`iwlmvm` is loaded by it and dies with it) and `btusb` (the AX201's Bluetooth
-side, on USB `8087:0026`).
+**Radios — two independent options, host-specific.** Until 2026-10-05 this was
+one `disableRadios` covering both; it was split because the two radios stopped
+wanting the same answer and one switch could only give them one.
 
-> This is what Plasma's airplane mode only *appears* to do. That toggle drives
-> NetworkManager for WiFi and BlueZ for Bluetooth, so on a host with no
-> `bluetoothd` the Bluetooth half silently no-ops: `nmcli radio all` reads
-> disabled while `rfkill list` still shows `hci0` unblocked and powered.
+| Option | arctic | Blacklists |
+|---|---|---|
+| `security.kernel.disableWifi` | **true** | `iwlwifi` (CNVi WiFi — `iwlmvm` is loaded by it and dies with it) |
+| `security.kernel.disableBluetooth` | **false** | `btusb` (the AX201's Bluetooth side, USB `8087:0026`) |
+
+> The WiFi half is what Plasma's airplane mode only *appears* to do: that
+> toggle drives NetworkManager, which leaves the driver loaded and the radio
+> present — `nmcli radio all` reads disabled while the hardware is still there.
+
+> **Bluetooth is deliberately NOT blacklisted on this host**, which is the one
+> hardening decision here that got weaker rather than stronger (§25). It is
+> bounded by `desktop.bluetooth.powerOnBoot = false`: the stack is present, the
+> radio is not transmitting until asked. Setting `disableBluetooth = true` while
+> `desktop.bluetooth.enable` is on is caught by an **assertion** rather than
+> failing silently, which is what it used to do.
 
 **Recovery does not need a rebuild.** NixOS writes a plain `blacklist` line into
 `/etc/modprobe.d/nixos.conf`, which only stops **udev autoloading** — an
@@ -2799,8 +2935,11 @@ enrollment payloads and cannot re-trigger while `SetupMode = 0`.
 firmware falls back to it in several situations, and an unsigned binary there is
 a machine that will not boot.
 
-Lanzaboote signs **every** generation, so rollback entries stay bootable under
-enforcement — you do not trade away the boot-menu safety net.
+Lanzaboote signs **every** generation it writes, so rollback entries stay
+bootable under enforcement — you do not trade away the boot-menu safety net.
+How DEEP that net goes is `arctic.core.boot.configurationLimit`, which
+lanzaboote reads (§12.2); at the current value only the last **3** generations
+are signed into the ESP at all.
 
 #### What `sbctl verify` should and should not flag
 
@@ -2984,11 +3123,11 @@ the scripts into a `pkgs/` derivation or `home.file`, the themes into `pkgs/` as
 
 | Item | Status |
 |---|---|
-| `overlays.modifications` | empty — nothing in nixpkgs is patched |
+| `overlays.modifications` | **no longer empty** — carries the Breeze wallpaper strip (§18.6.1) |
 | `arctic.core.nix.trustedSubstituters` / `trustedPublicKeys` | empty — no third-party caches |
 | `arctic.network.firewall.allowedTCPPorts` / `UDPPorts` | empty — the only open port comes from `localsend` |
 | `arctic.plasma.shortcuts` / `hotkeys` / `panels` | empty — Plasma's own defaults and your existing panels are untouched |
-| `assets/wallpapers/nixos-wallpaper-1.png` | present, unreferenced |
+| `~/.local/share/wallpapers/Ant-Dark-wallpapers`, `Sweet-Wallpapers` | empty directories left by hand-installed themes; outside Nix's control, remove by hand |
 | `/.snapshots` subvolume | created by disko; no snapshot tooling is configured yet |
 | `.claude/settings.local.json` | empty permission allowlist |
 
@@ -3096,7 +3235,9 @@ Create `hosts/laptop/{default.nix,hardware.nix}`. Every module is already
 available; the new manifest just turns on a different subset.
 
 Things that would likely differ on a laptop:
-`security.kernel.disableRadios = false` (it leaves the desk),
+`security.kernel.disableWifi = false` (it leaves the desk — and
+`disableBluetooth` is already false, with `desktop.bluetooth.enable` the only
+other half it needs),
 `gpu.nvidia.powerManagement = true`, a different `disk` layout, and the
 `power.*` / `screenLocker.*` Plasma options — all of which this config leaves at
 their defaults precisely because they are desktop-irrelevant.
@@ -3137,11 +3278,14 @@ statix check           # anti-patterns
 deadnix                # unused bindings
 ```
 
-**Rolling back is also a boot menu entry.** Every generation stays in
-systemd-boot. A change that breaks your desktop entirely is survivable by
-rebooting and picking the previous entry — which is why `nixos-rebuild test` is
-worth the habit for risky changes, and why `gc.keepDays = 7` is also your
-rollback window.
+**Rolling back is also a boot menu entry.** A change that breaks your desktop
+entirely is survivable by rebooting and picking the previous entry — which is
+why `nixos-rebuild test` (option 2) is worth the habit for risky changes.
+
+Since 2026-11-03 the menu holds **3 entries** and the profile holds **3
+generations** (§12.2). With a window that short, option 2 stops being optional
+on anything risky: three rebuilds is all it takes to push the last known-good
+generation off the end.
 
 ### 24.1 `nix-manage.sh` (alias: `manage`)
 
@@ -3151,14 +3295,40 @@ remove.
 
 ```
 1  Rebuild & switch          5  View generations       9  System status
-2  Test build                6  Quick clean            q  Exit
-3  Update flake inputs       7  Deep clean (destroys rollback history)
-4  Diff last two builds      8  Optimise store
+2  Test build                6  Clean now              q  Exit
+3  Update flake inputs       7  Emergency clean (OVERRIDES config)
+4  Diff last two builds      8  Optimise store (already automatic)
 ```
 
-Option 7 runs `nix-collect-garbage -d` (both user and root) and then
-`switch-to-configuration boot` to prune the boot menu. It asks for a typed
-`yes`. **It removes your ability to roll back.**
+**The script holds no retention policy of its own** (since 2026-11-03). It
+reads the one in force off the RUNNING system and prints it under the menu:
+
+| Reads | From | Meaning |
+|---|---|---|
+| count limit | `systemctl show nix-gc.service -p ExecStartPre` | `--delete-generations +N` |
+| age limit | the generated `nix-gc-start` script | `--delete-older-than Nd` |
+
+The active system, not `nix eval` on the flake — the working tree is usually
+dirty and ahead of what is deployed, and this menu must describe what is
+**enforced now**. Change `arctic.core.nix.gc` and the menu follows on the next
+rebuild with no edit here.
+
+**Option 6** starts the real `nix-gc.service` instead of reimplementing it, so
+the trim, the collection and the boot-entry refresh happen in the configured
+order. This is the routine one.
+
+**Option 7** is deliberately stricter than the config: it keeps only the running
+generation. It prints the policy it is about to violate and requires typing
+`override`, not `yes`. For emergencies — a policy with no override is a trap,
+but this is not maintenance.
+
+**Option 8** warns first: `auto-optimise-store = true` means the daemon already
+hard-links duplicates as they are written, so a manual pass is slow and usually
+frees almost nothing.
+
+Being over the limit between a rebuild and the next GC is **normal** — the trim
+runs on the weekly timer, not at switch time. Option 9 flags it in yellow and
+option 6 settles it on demand.
 
 ### 24.2 Which command for which change
 
@@ -3306,6 +3476,19 @@ re-ran and re-applied the declared config over your GUI changes (§18.5).
 `enable` is false, or whose parent gate is false (§14.1). `nix eval` the option
 and confirm it is actually on.
 
+**An ordinary `nix flake update` suddenly wants to compile KWin for an hour.**
+Expected, not a fault. The Breeze overlay (§18.6.1) puts kwin, plasma-desktop
+and plasma-workspace outside the binary cache, so any bump that changes Breeze's
+hash rebuilds all of them. Confirm with `nix build --dry-run` before assuming
+something broke; delete the overlay block if the trade stops being worth it.
+
+**Removing a file from a store path does not change what an app sees.** Store
+paths are baked into wrappers at BUILD time. `strings -a $(which <app>)` shows
+the real `XDG_DATA_DIRS`. Shadowing an attribute with `//` fixes
+`environment.systemPackages` only; to change what a program was *built*
+against you need `overrideScope`, and you pay for every dependent. §18.6.1 is
+the worked example.
+
 **Games stopped launching after a hardening change.** You disabled user
 namespaces. There is an assertion (I2), but check `security.allowUserNamespaces`
 and `user.max_user_namespaces` first.
@@ -3318,9 +3501,22 @@ There is an assertion (I5).
 interception simply fails rather than redirecting. Set
 `arctic.network.dns.overTls = false` temporarily.
 
-**No WiFi at all, and `nmcli radio wifi on` does nothing.** `disableRadios`
+**No WiFi at all, and `nmcli radio wifi on` does nothing.** `disableWifi`
 blacklisted `iwlwifi`. `sudo modprobe iwlwifi && nmcli radio wifi on` — no
 rebuild needed (§20.2). USB tethering works regardless.
+
+**Bluetooth shows "No adapters found" though it is enabled.** `btusb` is
+blacklisted — i.e. `security.kernel.disableBluetooth` is true while
+`desktop.bluetooth.enable` is also true. That combination is asserted against,
+so if you are seeing it on a built system the assertion was bypassed. Check
+`ls /sys/class/bluetooth/`: empty means no driver, not a BlueZ problem.
+
+**AirPods connect but sound thin, or the music quality collapses when a
+browser tab opens.** That is HFP, not a fault — something opened a capture
+stream and WirePlumber switched profile. `desktop.bluetooth.autoSwitchToHeadset`
+is false precisely to stop this; if it is happening anyway, check that the
+generated `93-bluetooth-profile.conf` actually reached
+`/etc/wireplumber/wireplumber.conf.d/`.
 
 **A Flatpak you installed by hand vanished.** `uninstallUnmanaged = true`. Add
 the app ID to `arctic.apps.flatpak.apps` (§12.18).
@@ -3335,9 +3531,12 @@ starved 32-sample quantum produces xruns; the fix is a larger buffer.
 **`nix flake check` fails but `nixos-rebuild` seemed fine.** `flake check`
 builds `system.build.toplevel` — it is the stricter of the two. Trust it.
 
-**Disk space.** `/nix/store` grows without bound. `manage` → quick clean, or
-`nix-collect-garbage -d`. Old generations are what you are deleting, so make
-sure the current one is bootable first.
+**Disk space.** `/nix/store` grows between collections. `manage` → **6** runs
+the configured policy on demand (§24.1); the weekly `nix-gc` timer does the
+same unattended. Reach for option 7 or a bare `nix-collect-garbage -d` only in
+a genuine emergency — both ignore the policy and leave you with one generation.
+Old generations are what you are deleting, so make sure the current one is
+bootable first.
 
 **An option's value looks wrong in the source.** Check whether another module
 writes it — `arctic.core.users.primary.hashedPasswordFile` is set from
@@ -3393,7 +3592,8 @@ comment (§00.2).
 | `modules/home/desktop/plasma.nix`, `iconTheme` description | "Papirus comes from `papirus-icon-theme` in `modules/nixos/apps/utilities.nix`" | it moved to `modules/nixos/desktop/themes.nix` |
 | `pkgs/default.nix` header | "Empty for now, but wired up" | it has two packages |
 | `modules/nixos/desktop/themes.nix` + `pkgs/sweet-ambar-blue/default.nix` headers | cross-reference "EMPYREAN.md §10" / "§13" | this document has been renumbered; theming is now **§18** |
-| `modules/nixos/network/base.nix`, `wifiMacAddress` | describes an active policy | inert on this host while `security.kernel.disableRadios = true` blacklists `iwlwifi` (the manifest notes this; the module does not) |
+| `modules/nixos/network/base.nix`, `wifiMacAddress` | describes an active policy | inert on this host while `security.kernel.disableWifi = true` blacklists `iwlwifi` (the manifest notes this; the module does not) |
+| `modules/nixos/desktop/audio.nix`, `lowLatency` | claims it pins the quantum to 32 samples @ 48 kHz (~0.67 ms) | **it has never done so.** It writes `context.properties` as nested JSON (`{"default":{"clock":{"quantum":32}}}`) where PipeWire reads a flat dict keyed on the literal string `"default.clock.quantum"`, so the clamp is silently ignored. Measured 2026-10-05 on the running system: `pw-metadata -n settings` reports `clock.quantum 1024`, `min-quantum 32`, `max-quantum 2048` — PipeWire's own defaults. nixpkgs' own example for this option quotes the dotted keys flat for exactly this reason. **Fixing it is a real behaviour change to game/voice audio, not a cleanup**, which is why it is recorded here rather than quietly corrected: the 32-sample quantum would take effect for the first time, and it is also the clamp that would then fight A2DP (see the comment block in `desktop/bluetooth.nix`) |
 
 Fixed since the first audit: the `README.md` staging table (now reflects
 `managePasswords`, `useDisko`, `uninstallUnmanaged` and `secureboot` all on);
@@ -3540,8 +3740,10 @@ cramfs freevxfs jffs2 hfs hfsplus   uncommon filesystems; auto-mount of a
                                     crafted image is the risk
 firewire-core                   DMA attack surface
 
-# from disableRadios (host-specific, ON for arctic)
+# from disableWifi (host-specific, ON for arctic)
 iwlwifi                         CNVi WiFi; iwlmvm is loaded by it and dies with it
+
+# from disableBluetooth (host-specific, OFF for arctic — btusb LOADS here)
 btusb                           the AX201's Bluetooth side (USB 8087:0026)
 
 # from the nftables firewall backend (NixOS upstream, not this module)
@@ -3622,7 +3824,7 @@ a useful proxy for where the complexity is.
 | 17 | `modules/nixos/apps/reverse-engineering.nix` | Ghidra, ImHex |
 | 17 | `modules/nixos/apps/office.nix` | LibreOffice, Obsidian |
 | 16 | `pkgs/default.nix` | local package list |
-| 14 | `overlays/default.nix` | additions + (empty) modifications |
+| 14 | `overlays/default.nix` | additions + modifications (Breeze wallpaper strip, §18.6.1) |
 | 5 | `lib/default.nix` | exports mkHost |
 | — | `modules/*/default.nix` (12 files) | each lists its siblings. **Nothing globs** |
 
