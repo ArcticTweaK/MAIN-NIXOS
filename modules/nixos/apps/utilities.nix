@@ -4,13 +4,23 @@ let
   cfg = config.arctic.apps.utilities;
 in
 {
+  # Removed 2026-11-30. `chat` only ever installed equibop system-wide, and
+  # Equibop is now a per-user home-manager install with declared settings.
+  imports = [
+    (lib.mkRemovedOptionModule [ "arctic" "apps" "utilities" "chat" ] ''
+      Equibop moved to home-manager: set
+      home-manager.users.<user>.arctic.discord.enable (modules/home/discord.nix).
+      It installs per user, with its plugins and settings declared. A
+      system-wide copy would put a second, unmanaged Equibop on PATH.
+    '')
+  ];
+
   options.arctic.apps.utilities = {
     enable = lib.mkEnableOption "desktop utilities";
 
     monitoring = lib.mkEnableOption "system monitors" // { default = true; };
     archives = lib.mkEnableOption "archive and sync tools" // { default = true; };
     fileManagers = lib.mkEnableOption "terminal file managers" // { default = true; };
-    chat = lib.mkEnableOption "chat clients" // { default = true; };
 
     meetings = lib.mkEnableOption ''
       video conferencing (Zoom).
@@ -41,7 +51,7 @@ in
       hardinfo2
     ]
     ++ lib.optionals (cfg.monitoring && config.arctic.gpu.nvidia.enable) [
-      nvtopPackages.nvidia
+      nvtop # was nvtopPackages.nvidia; nixpkgs 27.05 merged all GPU families into one package
     ]
     ++ lib.optionals cfg.archives [
       unzip
@@ -51,9 +61,6 @@ in
     ++ lib.optionals cfg.fileManagers [
       yazi
       superfile
-    ]
-    ++ lib.optionals cfg.chat [
-      equibop # Discord client with better Linux/Wayland support
     ]
     ++ lib.optionals cfg.meetings [
       # Screen sharing goes through xdg-desktop-portal-kde, which plasma6

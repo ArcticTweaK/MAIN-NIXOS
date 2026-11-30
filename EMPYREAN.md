@@ -225,8 +225,8 @@ whether its absence would make the machine unreproducible after a disk wipe.
 `nixosSystem` out of: a pinned nixpkgs + three overlays, five third-party NixOS
 modules (sops-nix, nix-flatpak, disko, lanzaboote, impermanence), this repo's
 own module tree (`modules/nixos`), the host manifest
-(`hosts/arctic/default.nix`), and home-manager with `modules/home` and
-plasma-manager wired in as shared modules.
+(`hosts/arctic/default.nix`), and home-manager with `modules/home`,
+plasma-manager and nixcord wired in as shared modules.
 
 **The discipline.** Every feature is a typed `arctic.*` option with a default
 and a long description. Every module's `config` block is wrapped in
@@ -442,6 +442,8 @@ hosts/
     hardware.nix            nixos-generate-config output MINUS filesystems.
                             Initrd modules, kvm-intel, Intel microcode.
     disko.nix               Declarative LUKS+btrfs layout. §19
+    discord.nix             Equicord plugin list, imported by the manifest's
+                            arctic.discord.plugins. Pure data.
 
 modules/nixos/              SYSTEM level — one machine, all users.
   default.nix               Imports the 8 subdirectories. Nothing else.
@@ -501,7 +503,7 @@ modules/nixos/              SYSTEM level — one machine, all users.
                             .NET SDK
     media.nix               VLC, OBS, GIMP, Navidrome, Jellyfin, qBittorrent
     office.nix              LibreOffice, Obsidian
-    utilities.nix           monitors, archives, file managers, chat, ventoy,
+    utilities.nix           monitors, archives, file managers, ventoy,
                             ydotool/crossmacro
     reverse-engineering.nix Ghidra, ImHex
   disk/
@@ -510,8 +512,9 @@ modules/nixos/              SYSTEM level — one machine, all users.
     impermanence.nix        ephemeral root, staged off, with the persist list
 
 modules/home/               USER level — dotfiles and session.
-  default.nix               shell dev terminal desktop packages
+  default.nix               shell dev terminal desktop packages discord
   packages.nix              user-scoped packages (jq, just, yt-dlp)
+  discord.nix               Equibop via nixcord: settings + plugins declared
   shell/
     default.nix             fish starship tmux
     fish.nix                fish, modern CLI aliases, sessionPath
@@ -587,6 +590,7 @@ the system.
 | `impermanence` | ephemeral root | `mkHost` | `arctic.disk.impermanence.enable` |
 | `nix-flatpak` | declarative Flatpak | `mkHost` — exists for Sober/Roblox | `arctic.apps.flatpak.enable` |
 | `nur` | Nix User Repository overlay | `mkHost` → `nixpkgs.overlays` | — (always applied) |
+| `nixcord` | declarative Equibop + Equicord plugins | `mkHost` → `sharedModules` | `arctic.discord.enable` (HM) |
 
 **All third-party NixOS modules are imported unconditionally and are inert
 until their options are set.** That is the same Law 2 discipline the local
@@ -687,7 +691,7 @@ list, **in this order**:
      `~/.config/kitty/kitty.conf` all qualify). Reproducibility depends on this
      one line.
    - `extraSpecialArgs = { inherit inputs outputs hostName; }`
-   - `sharedModules = [ ../modules/home, plasma-manager, { home.stateVersion } ]`
+   - `sharedModules = [ ../modules/home, plasma-manager, nixcord, { home.stateVersion } ]`
    - `users = genAttrs users (user: { home.username; home.homeDirectory; })`
 
 **Module order matters for readability, not for semantics.** The NixOS module
@@ -970,7 +974,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `apps.utilities.monitoring` | utilities.nix | bool | **true** | — |
 | `apps.utilities.archives` | utilities.nix | bool | **true** | — |
 | `apps.utilities.fileManagers` | utilities.nix | bool | **true** | — |
-| `apps.utilities.chat` | utilities.nix | bool | **true** | — |
+| ~~`apps.utilities.chat`~~ | utilities.nix | removed 2026-11-30 | — | `mkRemovedOptionModule` → HM `discord.enable` |
 | `apps.utilities.meetings` | utilities.nix | bool | false | **true** |
 | `apps.utilities.usbTooling` | utilities.nix | bool | false | **true** |
 | `apps.utilities.automation` | utilities.nix | bool | false | **true** |
@@ -1026,6 +1030,8 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `desktop.plasma` | plasma.nix | bool | **true** | true |
 | `desktop.xserver` | plasma.nix | bool | **true** | true |
 | `desktop.speech` | plasma.nix | bool | false | — (off) |
+| `desktop.greeterBackground` | plasma.nix | nullOr str | null | **`"#000000"`** |
+| `desktop.greeterUserList` | plasma.nix | bool | false | **true** — avatar list, `RememberLastUser = false`, Login.qml username patch (§12.8) |
 | `desktop.audio.enable` | audio.nix | bool | **true** | — |
 | `desktop.audio.lowLatency` | audio.nix | bool | **true** | true |
 | `desktop.fonts.enable` | fonts.nix | bool | **true** | — |
@@ -1149,6 +1155,8 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `virt.podman.enable` | containers.nix | bool | false | **true** |
 | `virt.podman.dockerCompat` | containers.nix | bool | **true** | true |
 | `virt.libvirt.enable` | libvirt.nix | bool | false | **true** |
+| `virt.libvirt.isolatedGuests` | libvirt.nix | bool | false | **true** — QEMU runs as `qemu-libvirtd` (in `render`) for ALL guests; play VM XML and procedure in `vm/roblox/` |
+| `virt.libvirt.defaultNetwork` | libvirt.nix | bool | false | **true** — oneshot `libvirt-default-network.service` starts the `default` NAT network at boot |
 
 ### 11.9 `HM` — `modules/home/` (non-Plasma)
 
@@ -1159,6 +1167,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `dev.git.userEmail` | dev/git.nix | str | `"arctictweak@gmail.com"` | same, set explicitly |
 | `dev.neovim.enable` | dev/neovim.nix | bool | **true** | — |
 | `dev.ssh.enable` | dev/ssh.nix | bool | **true** | — |
+| `dev.direnv.enable` | dev/direnv.nix | bool | **true** | — (direnv + nix-direnv; repo `.envrc` = `use flake`) |
 | `home.packages.enable` | packages.nix | bool | **true** | — |
 | `shell.fish.enable` | shell/fish.nix | bool | **true** | — |
 | `shell.fish.modernCliAliases` | shell/fish.nix | bool | **true** | — |
@@ -1168,6 +1177,9 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `terminal.kitty.fontFamily` | terminal/kitty.nix | str | `"JetBrainsMono Nerd Font"` | — |
 | `terminal.kitty.fontSize` | terminal/kitty.nix | int | `19` | **`mkDefault 19`** |
 | `terminal.kitty.opacity` | terminal/kitty.nix | str | `"0.90"` | — |
+| `discord.enable` | discord.nix | bool | false | **true** |
+| `discord.hardwareAcceleration` | discord.nix | bool | **true** | true (was `false` in the app until 2026-11-30) |
+| `discord.plugins` | discord.nix | attrsOf anything | `{}` | **`import ./discord.nix`** — 34 plugins |
 
 ### 11.10 `HM` — `arctic.plasma.*` — `modules/home/desktop/plasma.nix`
 
@@ -1402,8 +1414,30 @@ ignored rather than restricting anything.
 
 ### 12.8 `arctic.desktop` — `desktop/plasma.nix`
 
-Enables SDDM (`wayland.enable`, `theme = "breeze"`, `autoNumlock = true`),
-`services.desktopManager.plasma6`, and installs `kdePackages.spectacle`.
+Enables SDDM (`wayland.enable`, `autoNumlock = true`),
+`services.desktopManager.plasma6`, and installs `kdePackages.spectacle`. The
+greeter theme is stock `breeze` unless `greeterBackground` or `greeterUserList`
+is set. Either one builds a patched copy, `breeze-arctic`, and points SDDM at
+it.
+
+- `greeterBackground` switches the copy to `type=color`. Stock breeze's
+  background image lives in the `share/wallpapers` that overlays/default.nix
+  deletes, and a missing image renders the greeter **white**.
+- `greeterUserList` does three things. It sets `needsFullUserModel=true`;
+  without it a multi-user host gets a username text box, and the second
+  account's password is checked against the first. It sets
+  `RememberLastUser = false`, so the list always opens on the primary account.
+  And it patches `Login.qml` to read the username off the clicked avatar
+  itself. Stock `userList.selectedUser` throws a TypeError when an avatar is
+  clicked here, keeps its old value, and sends the **wrong account** while
+  the highlight shows the right one. That was the root cause of both "clicking
+  roblox-play logs into arctic" and "arctic needs 2–4 attempts" (traced
+  2026-11-29). Verify with
+  `journalctl -b -t sddm-greeter-qt6 | rg 'breeze-arctic: login'`.
+
+Greeter changes only take effect after a **reboot**:
+`display-manager.restartIfChanged = false`, and a logout reuses the running
+daemon's config.
 
 `xserver = true` keeps an X11 fallback session selectable at the SDDM greeter —
 useful when a driver update breaks Wayland. It is **not** required for a Wayland
@@ -1459,8 +1493,11 @@ GPU at all.
 
 ### 12.11 `arctic.desktop.audio` — `desktop/audio.nix`
 
-PipeWire with ALSA (+32-bit for Wine/Proton), PulseAudio and JACK emulation,
-plus `security.rtkit.enable` and `pavucontrol` / `pamixer`.
+PipeWire with ALSA (+32-bit for Wine/Proton) and PulseAudio, plus
+`security.rtkit.enable` and `pavucontrol` / `pamixer`. JACK is per process:
+run a JACK client as `pw-jack <app>` (from `pipewire.jack`). The global
+`jack.enable` was dropped on 2026-11-30, when nixpkgs 27.05 deprecated it for
+putting libjack on every process's `LD_LIBRARY_PATH`.
 
 `lowLatency` pins the quantum to 32 samples @ 48 kHz (~0.67 ms) via
 `extraConfig.pipewire."92-low-latency"`. **If you get crackling under heavy CPU
@@ -1634,6 +1671,17 @@ libvirt enables `virtualisation.libvirtd` and `programs.virt-manager`. **Note
 the `libvirtd` group is effectively root-equivalent** — a member can define a VM
 with arbitrary host device passthrough and disk access. That is an accepted
 trade here, not an oversight.
+
+`enable` also opens DHCP and DNS (UDP 53/67, TCP 53) on `virbr0`, and nothing
+else. libvirt's own nftables table does not exempt dnsmasq from the NixOS INPUT
+chain, so without this a guest on the `default` NAT network gets no address.
+`isolatedGuests` makes every guest run as the unprivileged `qemu-libvirtd`
+(added to `render` for VirGL on the Intel iGPU). `defaultNetwork` starts the
+`default` NAT network at boot from a oneshot unit. libvirt leaves it inactive
+after every reboot, and a guest attached to it then refuses to start. The unit
+is used instead of `virsh net-autostart`, whose flag lives in /var/lib/libvirt
+outside the flake. The Roblox play VM
+(`ubuntu26.04`) and the planned analysis VM are recorded in `vm/roblox/`.
 
 ### 12.18 `arctic.apps` — `apps/`
 
@@ -1822,9 +1870,11 @@ option in another. Several of these couplings fail *silently*.
 |---|---|---|
 | `arctic.gpu.nvidia.enable` | adds `__GL_GSYNC_ALLOWED`, `__GL_VRR_ALLOWED`, `LIBVA_DRIVER_NAME` to the session env | `desktop/wayland.nix` |
 | `arctic.gpu.nvidia.enable` | adds the whole `gpu` block to gamemode's settings | `gaming/performance.nix` |
-| `arctic.gpu.nvidia.enable` | adds `nvtopPackages.nvidia` (when `utilities.monitoring`) | `apps/utilities.nix` |
+| `arctic.gpu.nvidia.enable` | adds `nvtop` (when `utilities.monitoring`; was `nvtopPackages.nvidia` before nixpkgs 27.05) | `apps/utilities.nix` |
 | `arctic.gpu.nvidia.vaapi` | adds `nvidia-vaapi-driver` to `hardware.graphics.extraPackages` | `desktop/gpu.nix` |
 | `arctic.virt.libvirt.enable` | adds `iommu=pt` to `boot.kernelParams` | `security/kernel.nix` |
+| `arctic.virt.libvirt.enable` | opens UDP 53/67 and TCP 53 on `virbr0` in the host firewall | `virt/libvirt.nix` |
+| `arctic.apps.flatpak.enable` + `arctic.gpu.nvidia.enable` | `flatpak-nvidia-gl.service` keeps exactly one `org.freedesktop.Platform.GL.nvidia-<driver>` Flatpak extension, matching the built driver; without it every Flatpak (Sober) loses the GPU after a driver bump | `apps/flatpak.nix` |
 | `arctic.security.kernel.initOnFree` | adds `init_on_free=1` to `boot.kernelParams` | `security/kernel.nix` |
 | `arctic.core.boot.kernelPackage` | selects which NVIDIA driver build exists (`boot.kernelPackages.nvidiaPackages.<branch>`) | `desktop/gpu.nix` |
 | `arctic.network.firewall.backend = "nftables"` | blacklists `ip_tables`; podman's netavark and libvirt reconfigure themselves | NixOS upstream |
@@ -2041,7 +2091,7 @@ something is in the closure.
 | `apps/dev.nix` | `kitty claude-code devtoolbox` · *editors:* `vscodium jetbrains.pycharm` · *dotnet:* `dotnet-sdk_10` |
 | `apps/media.nix` | `vlc` · *creation:* `obs-studio gimp` · *server:* `navidrome jellyfin-desktop` · *torrent:* `qbittorrent` |
 | `apps/office.nix` | `libreoffice obsidian` |
-| `apps/utilities.nix` | *monitoring:* `btop iotop hardinfo2` (+ `nvtopPackages.nvidia` when NVIDIA) · *archives:* `unzip p7zip rsync` · *fileManagers:* `yazi superfile` · *chat:* `equibop` · *meetings:* `zoom-us` · *usbTooling:* `ventoy-full-qt` · *automation:* `crossmacro` |
+| `apps/utilities.nix` | *monitoring:* `btop iotop hardinfo2` (+ `nvtop` when NVIDIA) · *archives:* `unzip p7zip rsync` · *fileManagers:* `yazi superfile` · *meetings:* `zoom-us` · *usbTooling:* `ventoy-full-qt` · *automation:* `crossmacro` |
 | `apps/reverse-engineering.nix` | `ghidra imhex` |
 
 ### 16.2 Packages that come from a `programs.*` / `hardware.*` module
@@ -3791,7 +3841,7 @@ a useful proxy for where the complexity is.
 | 58 | `modules/nixos/core/hardware.nix` | i2c, MTP, AppImage, nix-ld, android udev |
 | 57 | `pkgs/sweet-ambar-blue/default.nix` | vendored Plasma style + Aurorae + colours |
 | 56 | `modules/nixos/virt/containers.nix` | rootless podman |
-| 54 | `modules/nixos/apps/utilities.nix` | monitors, archives, chat, Zoom, ventoy, ydotool |
+| 54 | `modules/nixos/apps/utilities.nix` | monitors, archives, Zoom, ventoy, ydotool |
 | 53 | `modules/nixos/network/base.nix` | NetworkManager, MAC policy, extraHosts |
 | 53 | `modules/nixos/gaming/steam.nix` | Steam, GE-Proton, protontricks |
 | 51 | `modules/nixos/core/packages.nix` | baseline system CLI |

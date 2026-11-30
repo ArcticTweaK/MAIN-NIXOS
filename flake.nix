@@ -48,6 +48,26 @@
     nix-flatpak.url = "github:gmodena/nix-flatpak";
 
     nur.url = "github:nix-community/NUR";
+
+    # Declarative Equibop: Equicord plugins and client settings as typed Nix
+    # options instead of ~/.config/equibop state. Inert until
+    # arctic.discord.enable; see modules/home/discord.nix.
+    #
+    # Its home-manager module needs only `lib` from nixpkgs-packages, and with
+    # useGlobalPkgs (the default) it builds against OUR package set, so every
+    # nixpkgs it declares follows ours. nix-darwin, treefmt-nix and nixpkgs-ci
+    # feed only its own checks, dev shells and formatter. `follows = ""`
+    # points them at this flake instead of fetching them. Measured 2026-11-30:
+    # this leaves nixcord as the only new node in flake.lock.
+    nixcord = {
+      url = "github:FlameFlag/nixcord";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.nixpkgs-packages.follows = "nixpkgs";
+      inputs.nixpkgs-ci.follows = "nixpkgs";
+      inputs.home-manager.follows = "home-manager";
+      inputs.nix-darwin.follows = "";
+      inputs.treefmt-nix.follows = "";
+    };
   };
 
   outputs = { self, nixpkgs, ... }@inputs:

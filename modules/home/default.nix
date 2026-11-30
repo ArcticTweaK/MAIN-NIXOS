@@ -21,5 +21,6 @@ _:
     ./terminal
     ./desktop
     ./packages.nix
+    ./discord.nix
   ];
 }

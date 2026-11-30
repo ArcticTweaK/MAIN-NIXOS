@@ -1,35 +1,111 @@
+<!--
+  The Roblox play VM, as it actually runs (libvirt domain "ubuntu26.04").
+
+  Taken from `virsh dumpxml ubuntu26.04` on 2026-11-29. UUID, MAC and all
+  <address> elements are removed so libvirt regenerates them. This file is a
+  recovery record: define it only if the domain is gone, for example after a
+  reinstall. It replaces the original pre-install template, which used SPICE
+  GL (`egl_error=0x300c` on this host) and an absolute tablet (breaks Roblox
+  right-drag camera). See README.md, "Play VM", for why each device is here,
+  and "Rebuilding it from scratch" for the define command. (XML comments
+  cannot contain a double hyphen, so the command is not repeated here.)
+-->
 <domain type='kvm'>
-  <name>roblox-play</name>
-  <memory unit='MiB'>6144</memory><currentMemory unit='MiB'>6144</currentMemory>
+  <name>ubuntu26.04</name>
+  <metadata>
+    <libosinfo:libosinfo xmlns:libosinfo="http://libosinfo.org/xmlns/libvirt/domain/1.0">
+      <libosinfo:os id="http://ubuntu.com/ubuntu/26.04"/>
+    </libosinfo:libosinfo>
+  </metadata>
+  <memory unit='MiB'>6144</memory>
+  <currentMemory unit='MiB'>6144</currentMemory>
   <vcpu placement='static'>4</vcpu>
-  <os><type arch='x86_64' machine='q35'>hvm</type><boot dev='hd'/><boot dev='cdrom'/><bootmenu enable='yes'/></os>
-  <features><acpi/><apic/></features>
-  <cpu mode='host-passthrough' check='none' migratable='off'/>
-  <clock offset='utc'/>
-  <on_poweroff>destroy</on_poweroff><on_reboot>restart</on_reboot><on_crash>destroy</on_crash>
+  <os>
+    <type arch='x86_64' machine='q35'>hvm</type>
+    <boot dev='hd'/>
+  </os>
+  <features>
+    <acpi/>
+    <apic/>
+    <vmport state='off'/>
+  </features>
+  <cpu mode='host-passthrough' check='none' migratable='on'>
+    <topology sockets='1' dies='1' clusters='1' cores='4' threads='1'/>
+  </cpu>
+  <clock offset='utc'>
+    <timer name='rtc' tickpolicy='catchup'/>
+    <timer name='pit' tickpolicy='delay'/>
+    <timer name='hpet' present='no'/>
+  </clock>
+  <on_poweroff>destroy</on_poweroff>
+  <on_reboot>restart</on_reboot>
+  <on_crash>destroy</on_crash>
+  <pm>
+    <suspend-to-mem enabled='no'/>
+    <suspend-to-disk enabled='no'/>
+  </pm>
   <devices>
     <emulator>/run/libvirt/nix-emulators/qemu-system-x86_64</emulator>
     <disk type='file' device='disk'>
-      <driver name='qemu' type='qcow2'/>
-      <source file='/var/lib/libvirt/images/roblox-play.qcow2'/><target dev='vda' bus='virtio'/>
+      <driver name='qemu' type='qcow2' discard='unmap'/>
+      <source file='/var/lib/libvirt/images/ubuntu26.04.qcow2'/>
+      <target dev='vda' bus='virtio'/>
     </disk>
+    <!-- Empty: the installer ISO was ejected after installation. -->
     <disk type='file' device='cdrom'>
       <driver name='qemu' type='raw'/>
-      <source file='/var/lib/libvirt/images/ubuntu-desktop.iso'/><target dev='sda' bus='sata'/><readonly/>
+      <target dev='sda' bus='sata'/>
+      <readonly/>
     </disk>
-    <controller type='usb' model='none'/>
-    <input type='tablet' bus='virtio'/><input type='keyboard' bus='virtio'/>
+    <!-- Controller only. No <redirdev> or <hostdev>, so no host USB device
+         reaches the guest. -->
+    <controller type='usb' model='qemu-xhci' ports='15'/>
+    <controller type='virtio-serial'/>
     <interface type='network'>
-      <source network='default'/><model type='virtio'/>
+      <source network='default'/>
+      <model type='virtio'/>
     </interface>
+    <serial type='pty'>
+      <target type='isa-serial' port='0'>
+        <model name='isa-serial'/>
+      </target>
+    </serial>
+    <console type='pty'>
+      <target type='serial' port='0'/>
+    </console>
+    <!-- Carries the SPICE clipboard only (user-approved exception, play VM
+         only). Needs spice-vdagent in the guest session. -->
+    <channel type='spicevmc'>
+      <target type='virtio' name='com.redhat.spice.0'/>
+    </channel>
+    <!-- Relative PS/2 mouse plus server mouse mode: the viewer grabs the
+         pointer and sends relative motion, which Roblox camera rotation
+         needs. No absolute tablet. -->
+    <input type='mouse' bus='ps2'/>
+    <input type='keyboard' bus='ps2'/>
     <graphics type='spice'>
       <listen type='none'/>
-      <clipboard copypaste='no'/><filetransfer enable='no'/>
-      <gl enable='yes' rendernode='/dev/dri/by-path/pci-0000:00:02.0-render'/>
+      <mouse mode='server'/>
+      <clipboard copypaste='yes'/>
+      <filetransfer enable='no'/>
+      <gl enable='no'/>
     </graphics>
-    <video><model type='virtio' heads='1' primary='yes'><acceleration accel3d='yes'/></model></video>
-    <!-- No SPICE agent channel, redirdev, filesystem, hostdev, guest-agent or vsock. -->
-    <memballoon model='none'/>
-    <rng model='virtio'><backend model='random'>/dev/urandom</backend></rng>
+    <!-- Renders on the Intel iGPU by stable PCI path, never renderD12x
+         numbering and never the NVIDIA card. -->
+    <graphics type='egl-headless'>
+      <gl rendernode='/dev/dri/by-path/pci-0000:00:02.0-render'/>
+    </graphics>
+    <sound model='ich9'/>
+    <audio id='1' type='spice'/>
+    <video>
+      <model type='virtio' heads='1' primary='yes' device='virtio-vga-gl'>
+        <acceleration accel3d='yes'/>
+      </model>
+    </video>
+    <watchdog model='itco' action='reset'/>
+    <memballoon model='virtio'/>
+    <rng model='virtio'>
+      <backend model='random'>/dev/urandom</backend>
+    </rng>
   </devices>
 </domain>

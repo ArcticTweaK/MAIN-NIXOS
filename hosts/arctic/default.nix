@@ -480,6 +480,7 @@
       podman.dockerCompat = true; # `docker` and `docker compose` still work
       libvirt.enable = true;
       libvirt.isolatedGuests = true;
+      libvirt.defaultNetwork = true; # ubuntu26.04 (Roblox play VM) attaches to it
     };
 
     # ── Applications ────────────────────────────────────────────────────────
@@ -579,6 +580,14 @@
   home-manager.users.arctic.arctic = {
     dev.git.userEmail = "arctictweak@gmail.com";
     terminal.kitty.fontSize = lib.mkDefault 19;
+
+    # Equibop. Plugin choices are long, so they live in ./discord.nix; this
+    # line is the switch. See modules/home/discord.nix for what becomes
+    # read-only.
+    discord = {
+      enable = true;
+      plugins = import ./discord.nix;
+    };
 
     # ── KDE Plasma ────────────────────────────────────────────────────────────
     #  Captured from the live desktop, so applying this is a no-op — it takes

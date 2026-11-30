@@ -38,6 +38,19 @@ let
     + lib.optionalString cfg.greeterUserList ''
       substituteInPlace "$conf" \
         --replace-fail 'needsFullUserModel=false' 'needsFullUserModel=true'
+
+      # Read the username off the clicked delegate at submit time instead of
+      # through `userList.selectedUser`. That property is a binding in
+      # plasma-workspace's UserList.qml (`(currentItem as UserDelegate).userName`)
+      # which THROWS when an avatar is clicked, and a binding that throws keeps
+      # its previous value — so the highlight moves and the old name is sent.
+      # Full trace in the greeterUserList option description. The console.info
+      # line puts the name actually submitted (never the password) in the
+      # journal, so the fix is checkable after every login.
+      substituteInPlace "$out/share/sddm/themes/${greeterThemeName}/Login.qml" \
+        --replace-fail \
+          'const username = showUsernamePrompt ? userNameInput.text : userList.selectedUser' \
+          'const username = showUsernamePrompt ? userNameInput.text : ((userList.currentItem && userList.currentItem.userName) || ""); console.info("breeze-arctic: login submitted for", JSON.stringify(username), "at list index", userList.currentIndex)'
     ''
   );
 in
@@ -115,7 +128,32 @@ in
         Off by default: it is only a fix on a host that HAS more than one
         login, and it makes the greeter enumerate every account rather than
         just the last one — the stock default is the more private choice. Turn
-        it on per host that has accounts to choose between
+        it on per host that has accounts to choose between.
+
+        THE LIST HAS A SECOND TRAP, and this option patches it too. Stock
+        Login.qml takes the username from `userList.selectedUser`, a binding
+        in plasma-workspace 6.8.2's UserList.qml:
+
+          selectedUser: currentItem ? (currentItem as UserDelegate).userName : ""
+
+        On this host, clicking any avatar other than the preselected one makes
+        that binding throw `UserList.qml:32: TypeError: Cannot read property
+        'userName' of null`. A QML binding that throws KEEPS ITS OLD VALUE: the
+        highlight moves to the account you clicked, while the login request
+        still carries the preselected name. Correlated over every greeter in
+        the journal on arctic, 2026-11-28 to 2026-11-29: the three greeters
+        with no TypeError authenticated the right account on the first try;
+        all five greeters WITH it sent the wrong `user=` to pam_unix for 1–3
+        attempts. That includes clicking roblox-play from the switch-user
+        greeter and landing in arctic's session, plus the long-standing
+        "arctic needs 2–4 password attempts" symptom, which is this bug
+        and not numlock. Why the `as` cast yields null was not established.
+        The patch removes the dependency instead of explaining it: Login.qml
+        reads `currentItem.userName` itself, with no cast, at submit time.
+
+        Verify after any login with
+          journalctl -b -t sddm-greeter-qt6 | rg 'breeze-arctic: login'
+        which logs the submitted username and list index (never the password).
       '';
     };
 
@@ -146,20 +184,21 @@ in
       theme = if greeterPatched then greeterThemeName else "breeze";
       autoNumlock = true;
 
-      # Only meaningful alongside greeterUserList, and it is the other half of
-      # that fix. Main.qml selects `userModel.lastIndex >= 0 ? lastIndex : 0`,
-      # so with a remembered last user the greeter opens on WHOEVER LOGGED IN
-      # LAST. Log into the play account once and the next login screen is
-      # pointed at it, so typing the primary password there fails against the
-      # wrong account — the identical confusion the user list was added to
-      # end, just in the other direction. Measured on arctic 2026-11-28:
-      # three failed `acct="roblox-play"` attempts at 18:28-18:29 that were
-      # the primary user's password.
+      # Only meaningful alongside greeterUserList. Main.qml selects
+      # `userModel.lastIndex >= 0 ? lastIndex : 0`, so with a remembered last
+      # user the greeter opens on WHOEVER LOGGED IN LAST. False makes
+      # lastIndex -1, so the list always opens on index 0 (the lowest uid,
+      # i.e. the primary account). The daily login is then deterministic, and
+      # reaching the play account takes a deliberate click, which is the
+      # right way round.
       #
-      # False makes lastIndex -1, so the list always opens on index 0 — the
-      # lowest uid, i.e. the primary account. The daily login becomes
-      # deterministic and reaching the play account takes a deliberate click,
-      # which is the right way round.
+      # CORRECTION 2026-11-29: this was first added to explain three failed
+      # `user=roblox-play` attempts at 2026-11-28 18:28-18:29, read at the
+      # time as the primary password typed at a preselected play account.
+      # The journal shows the selectedUser TypeError in that greeter at
+      # 18:28:44, before the first attempt. Those failures were the Login.qml
+      # bug patched in greeterTheme above, not a preselection problem. The
+      # setting stays for determinism; it was never the fix.
       settings.Users.RememberLastUser = lib.mkIf cfg.greeterUserList false;
     };
 

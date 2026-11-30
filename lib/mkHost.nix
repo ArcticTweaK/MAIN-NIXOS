@@ -74,6 +74,10 @@ inputs.nixpkgs.lib.nixosSystem {
           # until its options are set — programs.plasma.enable gates all of it.
           inputs.plasma-manager.homeModules.plasma-manager
 
+          # Same rule: inert until programs.nixcord.enable, which only
+          # arctic.discord.enable sets (modules/home/discord.nix).
+          inputs.nixcord.homeModules.nixcord
+
           { home.stateVersion = homeStateVersion; }
         ];
 
