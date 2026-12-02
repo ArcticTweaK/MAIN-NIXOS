@@ -20,6 +20,34 @@ in
     branch = lib.mkOption {
       type = lib.types.enum [ "stable" "beta" "production" "latest" ];
       default = "stable";
+      description = "nixpkgs driver branch. Ignored while `pinnedDriver` is set.";
+    };
+
+    pinnedDriver = lib.mkOption {
+      type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
+      default = null;
+      example = {
+        version = "595.112.07";
+        sha256_64bit = "sha256-...";
+        openSha256 = "sha256-...";
+        settingsSha256 = "sha256-...";
+        persistencedSha256 = "sha256-...";
+      };
+      description = ''
+        Build one exact driver release with `nvidiaPackages.mkDriver` instead
+        of whatever `branch` currently points at.
+
+        Why it exists: a nixpkgs bump moves `stable` to a new driver with no
+        say from this repo, and a driver regression shows up as a black screen
+        with nothing to roll back except the whole nixpkgs input. This lets
+        the driver stay on a release known to work while everything else
+        moves forward. The hashes are copied from the nixpkgs revision that
+        shipped that release (pkgs/os-specific/linux/nvidia-x11/default.nix).
+
+        A pin is a debt: re-test the branch driver on each nixpkgs bump and
+        drop the pin once it works, because an old driver eventually stops
+        building against newer kernels.
+      '';
     };
 
     vaapi = lib.mkEnableOption "nvidia-vaapi-driver for hardware video decode" // { default = true; };
@@ -42,7 +70,11 @@ in
       inherit (cfg) open;
       powerManagement.enable = cfg.powerManagement;
       nvidiaSettings = true;
-      package = config.boot.kernelPackages.nvidiaPackages.${cfg.branch};
+      package =
+        if cfg.pinnedDriver != null then
+          config.boot.kernelPackages.nvidiaPackages.mkDriver cfg.pinnedDriver
+        else
+          config.boot.kernelPackages.nvidiaPackages.${cfg.branch};
     };
   };
 }

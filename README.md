@@ -369,10 +369,12 @@ MangoHud -> 1% lows unchanged
 ## The disposable play account
 
 `arctic.core.users.isolated` declares extra unprivileged logins — currently
-`roblox-play`, which keeps Sober's credentials and app state out of
+`sandbox` (named `roblox-play` until 2026-12-01), which keeps Sober's
+credentials and app state out of
 `/home/arctic/.var/app`. Read the option docs before trusting it with
 anything: it separates **files**, not processes. Same kernel, same GPU driver,
-no sudo. It is not a sandbox and does not contain hostile code.
+no sudo. Despite its name it is not a security sandbox, and it does not
+contain hostile code.
 
 ### Daily use
 
@@ -396,11 +398,32 @@ Run from your own shell. `$HOME` expands before `sudo` does, which is the
 point — it passes *your* path to the other account:
 
 ```bash
-sudo -u roblox-play -- ls -a -- "$HOME"      # expect: Permission denied
+sudo -u sandbox -- ls -a -- "$HOME"      # expect: Permission denied
 ```
 
 `Permission denied` is the pass condition. If it lists your files, stop and
 fix `/home/arctic` (it should be `drwx------`; `homeMode` defaults to `700`).
+
+### Routine wipe
+
+Every few days, or whenever you have run something you would not trust in
+your own account:
+
+```bash
+sudo reset-sandbox
+```
+
+It asks you to type the account name, then logs the account out (killing
+Sober and anything else it runs), deletes `/home/sandbox`, deletes the
+account's files in `/tmp`, `/var/tmp` and `/dev/shm`, turns off linger, and
+recreates an empty home. The account and its password stay. You lose the
+Roblox login in Sober on that account, and nothing else. Run it from your own
+account, not from inside the sandbox session.
+
+That covers every place an account with no groups and no sudo can leave
+something behind on this host (cron and atd are off). It does not help if
+something got root. For a *suspected* compromise, use the next section
+instead: `reset-sandbox` destroys the evidence the runbook below keeps.
 
 ### If that account is compromised
 
@@ -411,16 +434,16 @@ Order matters. Containment first, then credentials, then recovery.
 #    Use a different device for anything sensitive from here on.
 
 # 2. Stop its sessions and keep them from coming back at boot.
-sudo loginctl disable-linger roblox-play
-sudo loginctl terminate-user roblox-play
+sudo loginctl disable-linger sandbox
+sudo loginctl terminate-user sandbox
 
 # 3. See what it was doing before you destroy the evidence.
-ps -u roblox-play -o pid,etime,cmd
-sudo journalctl _UID="$(id -u roblox-play)" --since "-3 days" --no-pager | tail -100
+ps -u sandbox -o pid,etime,cmd
+sudo journalctl _UID="$(id -u sandbox)" --since "-3 days" --no-pager | tail -100
 
 # 4. Scan the home before deleting it. clamav is already enabled here.
 sudo freshclam
-sudo clamscan -ri /home/roblox-play
+sudo clamscan -ri /home/sandbox
 ```
 
 Then rotate credentials **from a clean device** — Roblox first, then any
@@ -432,26 +455,26 @@ home). `mktemp -d` here creates a root-owned `0700` directory, so the
 quarantined files stop being reachable by that uid:
 
 ```bash
-quarantine=$(sudo mktemp -d /home/.roblox-quarantine.XXXXXX) \
-  && sudo mv -- /home/roblox-play "$quarantine/" \
+quarantine=$(sudo mktemp -d /home/.sandbox-quarantine.XXXXXX) \
+  && sudo mv -- /home/sandbox "$quarantine/" \
   && sudo nixos-rebuild switch --flake .#arctic
 ```
 
-The rebuild recreates `/home/roblox-play` empty, because the declaration is
+The rebuild recreates `/home/sandbox` empty, because the declaration is
 still in `hosts/arctic/default.nix`. Set a new password with
-`sudo passwd roblox-play`.
+`sudo passwd sandbox`.
 
-**Delete it permanently** — remove the `roblox-play` entry from
+**Delete it permanently** — remove the `sandbox` entry from
 `users.isolated` in `hosts/arctic/default.nix`, then:
 
 ```bash
 sudo nixos-rebuild switch --flake .#arctic   # drops the account
-sudo rm -rf /home/roblox-play                # NixOS does not remove homes
+sudo rm -rf /home/sandbox                # NixOS does not remove homes
 ```
 
 Deleting the declaration does **not** delete the home directory; that second
 command is the part people forget. Check for leftovers afterwards with
-`ls -la /home` and `getent passwd roblox-play` (expect no output).
+`ls -la /home` and `getent passwd sandbox` (expect no output).
 
 ### When deleting the account is NOT enough
 

@@ -62,7 +62,7 @@ in
     isolated = lib.mkOption {
       default = { };
       example = {
-        roblox-play.description = "Roblox Play";
+        sandbox.description = "Sandbox";
       };
       description = ''
         Extra unprivileged logins that exist to keep a risky desktop app away
@@ -97,8 +97,9 @@ in
                          rather than a group grant. Adding these would hand
                          the account permanent device access it does not need.
 
-        Disposable by design — see README for the quarantine and teardown
-        runbook. Nothing else in this config references these names, so
+        Disposable by design. Each entry gets a `reset-<name>` command (run
+        with sudo) that wipes the account back to an empty home; see README
+        for that and for the quarantine and teardown runbook. Nothing else in this config references these names, so
         removing an entry and rebuilding is a complete removal of the
         declaration
       '';
@@ -110,6 +111,11 @@ in
               type = lib.types.str;
               default = name;
               description = "GECOS name, as the SDDM user list shows it.";
+            };
+            options.packages = lib.mkOption {
+              type = lib.types.listOf lib.types.package;
+              default = [ ];
+              description = "Packages added to this account's user profile.";
             };
           }
         )
@@ -157,10 +163,111 @@ in
       lib.mapAttrs
         (_name: u: {
           isNormalUser = true;
-          inherit (u) description;
+          inherit (u) description packages;
           extraGroups = [ ];
         })
         cfg.isolated;
+
+    # `sudo reset-<name>`: routine wipe of an isolated account, for when it
+    # is used to try things you would not run as yourself. It logs the
+    # account out, deletes its home, deletes what it left in the shared temp
+    # directories, and recreates an empty home. The account, its uid and its
+    # password stay. For a SUSPECTED compromise use the README runbook
+    # instead: that one keeps the evidence, this one destroys it.
+    #
+    # Why those places and no others. A process with no groups and no sudo
+    # can only leave something behind where its uid can write, and on this
+    # host that is the home (shell rc files, ~/.config/autostart,
+    # ~/.config/systemd/user, ~/.local/share/flatpak, ~/.var/app), plus /tmp,
+    # /var/tmp and /dev/shm. Also linger, which lets its user services start
+    # at boot with nobody logged in. Checked 2026-12-01: cron and atd are both
+    # off, and /run/user/<uid> plus SysV IPC are removed by logind's
+    # RemoveIPC once the user is logged out. Anything that got ROOT survives
+    # all of this. See the option docs and the README.
+    environment.systemPackages = lib.mapAttrsToList
+      (name: _u:
+        let
+          u = config.users.users.${name};
+        in
+        pkgs.writeShellApplication {
+          name = "reset-${name}";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.findutils
+            pkgs.procps
+            config.systemd.package
+          ];
+          text = ''
+            user=${lib.escapeShellArg name}
+            home=${lib.escapeShellArg u.home}
+            mode=${lib.escapeShellArg u.homeMode}
+
+            if [ "$(id -u)" -ne 0 ]; then
+              echo "reset-$user: needs root. Run: sudo reset-$user" >&2
+              exit 1
+            fi
+            uid=$(id -u "$user")
+            group=$(id -gn "$user")
+            # Belt and braces: the name is fixed at build time and the module
+            # asserts it is not the primary user, but never rm -rf anything
+            # that is not a normal user's home under /home.
+            if [ "$uid" -lt 1000 ]; then
+              echo "reset-$user: uid $uid is a system account, refusing" >&2
+              exit 1
+            fi
+            case "$home" in
+              /home/?*) ;;
+              *) echo "reset-$user: home $home is not under /home, refusing" >&2; exit 1 ;;
+            esac
+
+            if [ "''${1-}" != "--yes" ]; then
+              echo "This deletes EVERYTHING in $home (Roblox login, downloads, settings)"
+              echo "and logs $user out, killing anything it is running."
+              printf 'Type %s to continue: ' "$user"
+              read -r answer
+              if [ "$answer" != "$user" ]; then
+                echo "Cancelled, nothing changed."
+                exit 1
+              fi
+            fi
+
+            echo "1/4 Logging $user out and stopping its processes"
+            loginctl disable-linger "$user" 2>/dev/null || true
+            loginctl terminate-user "$user" 2>/dev/null || true
+            systemctl stop "user@$uid.service" 2>/dev/null || true
+            pkill -KILL -U "$uid" || true
+            for _ in $(seq 20); do
+              pgrep -U "$uid" >/dev/null || break
+              sleep 0.5
+            done
+            if pgrep -U "$uid" >/dev/null; then
+              echo "reset-$user: these refuse to die, nothing deleted:" >&2
+              ps -U "$uid" -o pid,cmd >&2
+              exit 1
+            fi
+
+            echo "2/4 Deleting $home ($(du -sh -- "$home" 2>/dev/null | cut -f1 || echo empty))"
+            # --one-file-system: never follow into another mount.
+            rm -rf --one-file-system -- "$home"
+            if [ -e "$home" ]; then
+              echo "reset-$user: $home could not be fully deleted (a btrfs subvolume or mount inside it?)" >&2
+              exit 1
+            fi
+
+            echo "3/4 Deleting $user's files in /tmp, /var/tmp and /dev/shm"
+            for d in /tmp /var/tmp /dev/shm; do
+              n=$({ find "$d" -xdev -depth -user "$uid" -print -delete 2>/dev/null || true; } | wc -l)
+              echo "    $d: $n removed"
+            done
+
+            echo "4/4 Creating a fresh, empty $home"
+            install -d -m "$mode" -o "$user" -g "$group" -- "$home"
+
+            echo "Done. $user is clean; its password is unchanged."
+            echo "Sober will need a fresh Roblox login on that account."
+          '';
+        })
+      cfg.isolated;
 
     # On the RUNNING machine this is harmless — mutableUsers = true means the
     # password set by `passwd` is already in /etc/shadow and is left alone.

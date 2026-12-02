@@ -16,9 +16,10 @@
 #  lived only in ~/.config/equibop, invisible to the flake and lost on any
 #  reinstall. Three consequences to know about:
 #
-#    1. IN-APP CHANGES DO NOT STICK. Both settings.json files become read-only
-#       store symlinks. Toggle a plugin in the app and it reverts on the next
-#       launch. Change it in the host's discord.nix and rebuild instead.
+#    1. IN-APP CHANGES DO NOT STICK. Both settings.json files are installed
+#       from the store. Toggle a plugin in the app and it reverts on the next
+#       launch or rebuild. Change it in the host's discord.nix and rebuild
+#       instead. (Equibop rewrites its own file anyway, see `force` below.)
 #    2. Equicord is PINNED. nixcord patches Equibop to load the Equicord it
 #       built from source (Bun), replacing the self-updating
 #       sessionData/equicord.asar. Equicord moves when the nixcord input moves
@@ -131,5 +132,16 @@ in
         disableBackgroundOptimization = true;
       };
     };
+
+    # Equibop does not leave its own settings.json alone: on 2026-12-01 03:22
+    # it rewrote the file with ~20 default keys added, replacing the store
+    # symlink with a regular file. Home-manager then had to back that file up
+    # on every activation, but settings.json.hm-bak already existed from the
+    # first switch, so activation aborted ("would be clobbered") on every
+    # boot. `force` overwrites it without a backup, which is what a declared
+    # file should do. The keys Equibop adds are its defaults, and it re-adds
+    # them at runtime, so nothing is lost. (The Equicord settings file next to
+    # it stayed a symlink. Equicord does not rewrite it.)
+    home.file."${config.xdg.configHome}/equibop/settings.json".force = true;
   };
 }

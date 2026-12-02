@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ lib, pkgs, ... }:
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  arctic — desktop workstation
@@ -128,7 +128,38 @@
       # It protects my FILES, not the machine. Delete it with the README
       # runbook whenever it has served its purpose.
       users.isolated = {
-        roblox-play.description = "Roblox Play";
+        # Was roblox-play (2026-11-28). Renamed 2026-12-01 to a plain Linux
+        # name. A rename is a NEW account (new uid, empty home), so the old
+        # /home/roblox-play had to be removed by hand. Wiped routinely with
+        # `sudo reset-sandbox`.
+        sandbox = {
+          description = "Sandbox";
+          packages = [
+            (pkgs.writeShellApplication {
+              name = "mk-install-both";
+              runtimeInputs = with pkgs; [
+                bash
+                coreutils
+                curl
+                openssl
+                zstd
+              ];
+              text = ''
+                if [[ $(id -un) != sandbox || ''${HOME:-} != /home/sandbox ]]; then
+                  echo 'Run mk-install-both from the sandbox account.' >&2
+                  exit 1
+                fi
+
+                installer=$(mktemp)
+                trap 'rm -f -- "$installer"' EXIT
+                curl --fail --silent --show-error --location \
+                  --proto '=https' --proto-redir '=https' \
+                  --output "$installer" https://mkcheats.com/install.sh
+                bash "$installer" install --apps=both --no-deps
+              '';
+            })
+          ];
+        };
       };
 
       packages.database = true; # postgresql
@@ -148,7 +179,8 @@
       # theme.conf points at. Set 2026-11-28 — see the option docs.
       greeterBackground = "#000000";
 
-      # ON since 2026-11-28, the day roblox-play was added. Without it the
+      # ON since 2026-11-28, the day the second account was added
+      # (roblox-play then, sandbox since 2026-12-01). Without it the
       # greeter is a username TEXT BOX pre-filled with the last user, so the
       # second account's password gets checked against the first one and the
       # greeter just says the password is wrong. See the option docs.
@@ -289,6 +321,26 @@
       open = true; # RTX 3070 Ti is Ampere — open module is correct
       branch = "stable";
       vaapi = true;
+
+      # Held at 595.112.07, the `production` driver of nixpkgs 1c89083 (26.11).
+      # The 27.05 bump moved `stable` to 620.73.04, and on 2026-12-01 that
+      # driver broke the display:
+      #   - boots -2 and -1 black-screened: "nvidia-modeset: Lost display
+      #     notification", after which the greeter never drew
+      #   - boot 0 got "Flip event timeout on head 0/1" plus kernel WARN
+      #     traces, then recovered after ~3 s
+      #   - Switch User: the second greeter's kwin_wayland crashed at once
+      #     (KCrash), so the screen stayed black
+      # Across 4 boots on 595 there were zero such errors, and Switch User
+      # worked (boot of 2026-11-29 21:12). Drop this pin once a newer
+      # `stable` passes a cold boot plus a Switch User.
+      pinnedDriver = {
+        version = "595.112.07";
+        sha256_64bit = "sha256-Gjjs1Tii2mIypzMBhAY69Z6fyUbJCMylVb0HkJhIufA=";
+        openSha256 = "sha256-nQnXGCcvo4i7eGaVft3Xc9dRUPPH0v9Zi87cfI4i/Ys=";
+        settingsSha256 = "sha256-2bWSou/9J3EojhSRXBol/+yGGu2XZ6EuCptb5qXHM14=";
+        persistencedSha256 = "sha256-cGMEUXN7WPu822zZDLTSu6Owj8VXG4PNmhe9oKqMMKI=";
+      };
     };
 
     # ── Gaming ──────────────────────────────────────────────────────────────
@@ -357,6 +409,13 @@
         hardenParams = true;
         blacklistModules = true;
         ipv6PrivacyExtensions = true;
+
+        # On 2026-12-01, to catch the Switch User greeter's kwin_wayland
+        # crash, which until then left no trace beyond one KCrash line. Kept
+        # on permanently afterwards: backtrace-only beats "off", which still
+        # let services drop raw `core` files and recorded nothing. The
+        # tradeoff is in the option description.
+        crashBacktraces = true;
 
         # Was one `disableRadios = true`. Split 2026-10-05 because the two
         # radios stopped wanting the same answer, and one switch over two

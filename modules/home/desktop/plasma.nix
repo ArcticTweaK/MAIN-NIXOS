@@ -871,7 +871,26 @@ in
         inherit (cfg.theme) lookAndFeel colorScheme iconTheme soundTheme widgetStyle;
 
         theme = cfg.theme.plasmaStyle;
-        wallpaper = cfg.theme.wallpaper;
+        # "${p}" copies each image into the store as its OWN path, and the
+        # resulting string carries that dependency. Handing plasma-manager the
+        # bare path does not: it renders `file://${toString wallpaper}`, and
+        # toString of a flake path is a location inside the whole-repo source
+        # snapshot (/nix/store/…-source/assets/…) with NO dependency recorded.
+        # Nothing roots that snapshot, so the next garbage collection deleted
+        # it. Seen 2026-12-01: plasmashell logged "unknown wallpaper provider
+        # type … fall back to the default" when the session was re-shown after
+        # a Switch User, and the desktop went white. With the copy, the image
+        # is part of the home-manager generation's closure.
+        wallpaper =
+          let
+            toStore = p: "${p}";
+          in
+          if cfg.theme.wallpaper == null then
+            null
+          else if builtins.isList cfg.theme.wallpaper then
+            map toStore cfg.theme.wallpaper
+          else
+            toStore cfg.theme.wallpaper;
 
         cursor = lib.mkIf (cfg.cursor.theme != null || cfg.cursor.size != null) {
           inherit (cfg.cursor) theme size;

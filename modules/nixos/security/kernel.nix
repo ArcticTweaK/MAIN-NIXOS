@@ -78,6 +78,37 @@ in
       it on and A/B the 1% lows in MangoHud before keeping it
     '';
 
+    crashBacktraces = lib.mkEnableOption ''
+      systemd-coredump in backtrace-only mode: every crash is logged to the
+      journal with a stack trace, and the core itself is thrown away.
+
+      `coredumpctl list` then shows what crashed and when, and `coredumpctl
+      info <pid>` shows the backtrace. `coredumpctl debug` does NOT work,
+      because no core is kept (Storage=none).
+
+      Why this and not plain "off". "Off" (systemd.coredump.enable = false)
+      does not stop core dumps. It sets kernel.core_pattern = "core", so any
+      SERVICE (which never passes through PAM, and inherits pid 1's unlimited
+      core limit) still writes a raw `core` file into its working directory,
+      unmanaged and never cleaned up. And it leaves no record at all. Found
+      2026-12-01: the Switch User greeter's kwin crashed twice and the only
+      trace was one "KCrash: ... crashing" line.
+
+      What stays protected. Login sessions keep the hard core limit of 0 from
+      security/sudo.nix, and systemd-coredump honours it: it logs "Resource
+      limits disable core dumping" and never reads that process's memory. So
+      Firefox, the password manager, gpg-agent and the rest of your session
+      only ever get a one-line crash record. Services and the SDDM greeter
+      (whose PAM stack has no pam_limits) get the full backtrace.
+
+      The cost. The core is spooled to an already-deleted file under
+      /var/lib/systemd/coredump on the encrypted root while it is being read,
+      then freed. The journal entry keeps the crashed process's command line
+      and environment (COREDUMP_ENVIRON) until the journal rotates, so a
+      secret passed through an environment variable to a crashing service
+      would persist there
+    '';
+
     ipv6PrivacyExtensions = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -190,9 +221,44 @@ in
       #       unaffected (Vulkan layer + NVML), but it is a bad trade on a
       #       single-user desktop.
 
-      # PAM's core limit does not bind systemd-coredump, which happily writes
-      # crash dumps containing decrypted secrets and session keys to disk.
-      systemd.coredump.enable = false;
+      # The default systemd-coredump STORES full cores (Storage=external), and
+      # those contain decrypted secrets and session keys. So it is either off
+      # or in backtrace-only mode, never the default. See crashBacktraces for
+      # why "off" is not as off as it sounds.
+      #
+      # (This comment used to say PAM's core limit does not bind
+      # systemd-coredump. Wrong, checked 2026-12-01: systemd-coredump reads the
+      # crashing process's RLIMIT_CORE and skips the dump when it is 0. What
+      # PAM does not reach is services, which never open a PAM session.)
+      systemd.coredump.enable = cfg.crashBacktraces;
+    })
+
+    # ── crash backtraces ───────────────────────────────────────────────────
+    (lib.mkIf cfg.crashBacktraces {
+      systemd.coredump.enable = true;
+      systemd.coredump.settings.Coredump = {
+        # Log the crash and its stack trace, keep no core.
+        Storage = "none";
+        # Cap on how much of a core gets read to build the trace. The thing
+        # this was enabled to catch, the greeter's kwin_wayland, is ~0.3 GiB
+        # anonymous memory (arctic's own kwin measured 2026-12-01: 280 MB
+        # RssAnon). The default is 32G on 64-bit, which would let one huge
+        # crashing service spool tens of GB to disk.
+        ProcessSizeMax = "4G";
+      };
+      # Masked: Plasma's DrKonqi hook (WantedBy=systemd-coredump@.service).
+      # It exists to open a crash dialog from the stored core, and with
+      # Storage=none there is never one. Measured 2026-12-01, the first day
+      # this was on: one test crash started a loop. The launcher found no
+      # display from the user manager and aborted, that abort was itself a
+      # crash, which launched it again, 196 times in ~1 min until systemd's
+      # start limit stopped it. Masking a unit that does not exist (no
+      # Plasma) is harmless.
+      systemd.services."drkonqi-coredump-processor@".enable = false;
+      # systemd ships sysctl.d/50-coredump.conf with fs.suid_dumpable = 2.
+      # NixOS's own 60-nixos.conf sorts later and keeps it at 0 (set above
+      # when hardenSysctl), so setuid and file-capability programs (sudo,
+      # the kwin_wayland cap wrapper) still never dump.
     })
 
     # ── kernel command line ────────────────────────────────────────────────

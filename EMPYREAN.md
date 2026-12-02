@@ -1021,6 +1021,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `core.users.primary.extraGroups` | users.nix | listOf str | `[ ]` | **13 groups** |
 | `core.users.primary.hashedPassword` | users.nix | nullOr str | `null` | `null` |
 | `core.users.primary.hashedPasswordFile` | users.nix | nullOr path | `null` | **set by `security.secrets`** |
+| `core.users.isolated` | users.nix | attrsOf submodule | `{ }` | **`sandbox`** (was `roblox-play` until 2026-12-01); each entry also gets `sudo reset-<name>` |
 
 ### 11.3 `arctic.desktop.*` / `arctic.gpu.*` — `modules/nixos/desktop/`
 
@@ -1045,7 +1046,8 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `desktop.wayland.enable` | wayland.nix | bool | **true** | — |
 | `gpu.nvidia.enable` | gpu.nix | bool | false | **true** |
 | `gpu.nvidia.open` | gpu.nix | bool | **true** | true |
-| `gpu.nvidia.branch` | gpu.nix | enum stable/beta/production/latest | `"stable"` | `"stable"` |
+| `gpu.nvidia.branch` | gpu.nix | enum stable/beta/production/latest | `"stable"` | `"stable"` (ignored while pinned) |
+| `gpu.nvidia.pinnedDriver` | gpu.nix | null or attrs of str (`mkDriver` args) | `null` | **595.112.07** (620.73.04 black-screened, 2026-12-01) |
 | `gpu.nvidia.vaapi` | gpu.nix | bool | **true** | true |
 | `gpu.nvidia.powerManagement` | gpu.nix | bool | false | — (laptops) |
 
@@ -1129,6 +1131,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `desktop.bluetooth.autoSwitchToHeadset` | desktop/bluetooth.nix | bool | false | false |
 | `security.kernel.sysrq` | kernel.nix | int | `16` | `16` |
 | `security.kernel.initOnFree` | kernel.nix | bool | false | false |
+| `security.kernel.crashBacktraces` | kernel.nix | bool | false | **true** |
 | `security.kernel.ipv6PrivacyExtensions` | kernel.nix | bool | **true** | true |
 | `security.secrets.enable` | secrets.nix | bool | false | **true** |
 | `security.secrets.ageKeyFile` | secrets.nix | path | `/var/lib/sops-nix/key.txt` | — |
@@ -1367,6 +1370,16 @@ and rootless Podman does not need it.
    `passwd` is futile — turning a failed secret decryption into a permanent
    lockout.
 
+**Isolated accounts (`isolated`).** No groups, no sudo, a home at mode 700.
+They separate files, not processes: not a security boundary against malware,
+whatever the account is called. Each one gets a `reset-<name>` command
+(`sudo reset-sandbox` on this host): log out, kill everything, delete the home
+and the uid's files in `/tmp`, `/var/tmp` and `/dev/shm`, disable linger, and
+recreate an empty home. Those are all the places a groupless, sudoless uid can
+leave something behind here (cron and atd are off, and logind's RemoveIPC
+clears `/run/user/<uid>`). Renaming an entry creates a NEW account with a new
+uid and an empty home, and NixOS never deletes the old home.
+
 The module emits a **warning** when no password source exists at all, because
 that state is harmless on a running machine and catastrophic on a fresh install
 (§08.2).
@@ -1483,7 +1496,18 @@ Sets `services.xserver.videoDrivers = [ "nvidia" ]`,
 `hardware.nvidia.{modesetting, open, powerManagement, nvidiaSettings, package}`.
 The driver package is resolved as
 `config.boot.kernelPackages.nvidiaPackages.${branch}`, which is why the kernel
-pin and the driver branch are coupled.
+pin and the driver branch are coupled. When `pinnedDriver` is set it wins:
+`nvidiaPackages.mkDriver pinnedDriver` builds that exact release against the
+current kernel instead.
+
+**Driver pin, 2026-12-01.** The nixpkgs 27.05 bump moved `stable` from
+595.112.07 to 620.73.04. On 620, two of four cold boots black-screened
+(`nvidia-modeset: Lost display notification`, after which the greeter never
+drew). A third logged `Flip event timeout` with kernel WARN traces before it
+recovered. Switch User crashed the second greeter's kwin at once. Four boots
+on 595 showed none of this, and Switch User worked. The host therefore pins
+595.112.07, with hashes from nixpkgs 1c89083. Re-test `stable` (a cold boot
+plus a Switch User) on each nixpkgs bump, and drop the pin when it passes.
 
 `open = true` is correct for Turing (RTX 20xx) and newer; this host is Ampere.
 Set it `false` for Pascal and older, where the open module does not support the
@@ -1876,7 +1900,8 @@ option in another. Several of these couplings fail *silently*.
 | `arctic.virt.libvirt.enable` | opens UDP 53/67 and TCP 53 on `virbr0` in the host firewall | `virt/libvirt.nix` |
 | `arctic.apps.flatpak.enable` + `arctic.gpu.nvidia.enable` | `flatpak-nvidia-gl.service` keeps exactly one `org.freedesktop.Platform.GL.nvidia-<driver>` Flatpak extension, matching the built driver; without it every Flatpak (Sober) loses the GPU after a driver bump | `apps/flatpak.nix` |
 | `arctic.security.kernel.initOnFree` | adds `init_on_free=1` to `boot.kernelParams` | `security/kernel.nix` |
-| `arctic.core.boot.kernelPackage` | selects which NVIDIA driver build exists (`boot.kernelPackages.nvidiaPackages.<branch>`) | `desktop/gpu.nix` |
+| `arctic.security.kernel.crashBacktraces` | turns systemd-coredump on with `Storage=none`, `ProcessSizeMax=4G`, and masks Plasma's `drkonqi-coredump-processor@` (no core means no crash dialog, and it crash-looped); off means `kernel.core_pattern = core` | `security/kernel.nix` |
+| `arctic.core.boot.kernelPackage` | selects which NVIDIA driver build exists (`boot.kernelPackages.nvidiaPackages.<branch>`, or `mkDriver` of the pin) | `desktop/gpu.nix` |
 | `arctic.network.firewall.backend = "nftables"` | blacklists `ip_tables`; podman's netavark and libvirt reconfigure themselves | NixOS upstream |
 | `arctic.apps.flatpak.uninstallUnmanaged` | also sets `uninstallUnused` (prunes runtimes) | `apps/flatpak.nix` |
 | `arctic.virt.podman.dockerCompat` | also enables `dockerSocket` | `virt/containers.nix` |
@@ -1957,7 +1982,7 @@ inconsistency**, taken from each theme's `metadata.desktop`. Do not "fix" it.
 |---|---|---|
 | `services.displayManager.sddm.autoNumlock` (system) | `arctic.plasma.input.keyboard.numlockOnStartup` (home) | you type your password with NumLock off and use the desktop with it on |
 | `arctic.desktop.fonts.monospace` | `arctic.plasma.fonts.monospace`, `arctic.terminal.kitty.fontFamily` | mismatched terminal/desktop fonts |
-| `systemd.coredump.enable = false` (kernel.nix) | `security.pam.loginLimits` core = 0 (sudo.nix) | one alone leaves a path for crash dumps containing decrypted secrets |
+| `systemd.coredump` off or `Storage=none` (kernel.nix, `crashBacktraces`) | `security.pam.loginLimits` core = 0 (sudo.nix) | without the PAM limit, session processes (browser, password manager) get their memory read on every crash; with coredump at its default, cores are stored on disk |
 
 ### 14.8 Shared config keys written by two modules
 
@@ -2707,9 +2732,35 @@ The reasoning:
 - **`kernel.yama.ptrace_scope = 1`, not 2 or 3.** 2 and 3 break gdb, RenderDoc
   and Nsight.
 
-**`systemd.coredump.enable = false`** — PAM's core limit (set in `sudo.nix`)
-does not bind systemd-coredump, which happily writes crash dumps containing
-decrypted secrets and session keys to disk. Both halves are needed (§14.7).
+**systemd-coredump is either off or backtrace-only, never its default.** The
+default (`Storage=external`) keeps full cores on disk, and those contain
+decrypted secrets and session keys. Both halves are needed (§14.7).
+
+**Crash backtraces, 2026-12-01 (`crashBacktraces`, on for this host).** "Off"
+turned out not to mean off. With `systemd.coredump.enable = false`, NixOS sets
+`kernel.core_pattern = core`. Services never open a PAM session, so they
+inherit pid 1's unlimited core limit, and any crashing service writes a raw
+`core` file into its working directory, unmanaged. Meanwhile nothing is
+recorded: the Switch User greeter's kwin crashed twice that day and left one
+`KCrash: ... crashing` line. Backtrace-only mode (`Storage=none`) logs every
+crash with a stack trace to the journal and discards the core. Read them with
+`coredumpctl list` / `coredumpctl info <pid>`; `coredumpctl debug` cannot work,
+because no core is kept. For the same reason Plasma's DrKonqi crash dialog
+is masked (`drkonqi-coredump-processor@`). On the first day, one test crash put
+it in a loop: its launcher aborted for lack of a display, each abort was a new
+crash, and it ran 196 times in about a minute before systemd's start limit
+stopped it.
+
+What stays protected: the hard core limit of 0 for login sessions (sudo.nix).
+This doc used to say systemd-coredump ignores that limit. Wrong: it receives the
+crashing process's `RLIMIT_CORE` and logs "Resource limits disable core dumping"
+instead of reading its memory (the string is in the systemd 262 binary). So
+everything in your session gets a one-line crash record and nothing more.
+`fs.suid_dumpable = 0` (60-nixos.conf, which overrides systemd's
+50-coredump.conf value of 2) keeps setuid and file-capability programs out
+entirely. The remaining cost: while it is read, the core sits in an unlinked
+file on the encrypted root, and the journal entry keeps the crashed process's
+command line and environment until rotation.
 
 **`networking.tempAddresses = "default"`** (IPv6 privacy extensions, RFC 4941)
 goes through the **NixOS option, not a raw sysctl** — `network-interfaces.nix`
@@ -2774,7 +2825,9 @@ lows in MangoHud before keeping it on.
 
 `wheelNeedsPassword = true`, `execWheelOnly = true`, `security.polkit.enable`,
 and a hard core limit of 0 for all domains (coredumps can contain decrypted
-secrets, session keys and passwords).
+secrets, session keys and passwords). It binds every PAM login session, and
+systemd-coredump honours it. It does not reach services or the SDDM greeter
+(no `pam_limits` in their stacks). See `crashBacktraces`, §20.2.
 
 Logging is **event log only** (`Defaults logfile="/var/log/sudo.log"`) —
 deliberately **not** `log_output`, which records full terminal transcripts into
@@ -3513,6 +3566,15 @@ the way. `backupFileExtension = "hm-bak"` in `mkHost.nix` handles this — it
 renames the offender instead of aborting. If you remove that line, fresh
 installs break.
 
+**home-manager activation fails on EVERY boot: "Existing file '….hm-bak' would
+be clobbered".** The backup only works once. If an app replaces a managed
+symlink with a regular file at runtime, the next activation needs a second
+backup, the `.hm-bak` name is taken, and activation aborts, on every boot,
+until someone notices. Fix the file, not the backup: set
+`home.file."<path>".force = true` so home-manager overwrites it. Seen
+2026-12-01 with Equibop's `~/.config/equibop/settings.json` (see
+`modules/home/discord.nix`). `systemctl status home-manager-<user>` shows it.
+
 **Plasma settings do not take effect.** Log out and back in (§18.10).
 
 **A theme "does not apply".** Its package is not installed. Plasma falls back to
@@ -3755,7 +3817,8 @@ compare against a hardening guide rather than read prose.
 "vm.swappiness" = 10;   # 31 GiB desktop — keep pages resident under game load
 ```
 
-Plus `systemd.coredump.enable = false;` and
+Plus `systemd.coredump.enable = cfg.crashBacktraces;` (with `Storage=none`
+when on) and
 `networking.tempAddresses = "default";` (the latter only when
 `ipv6PrivacyExtensions`).
 

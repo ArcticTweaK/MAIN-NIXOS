@@ -60,6 +60,13 @@ in
     # installs the matching extension and removes any other GL.nvidia-*, so
     # exactly one is present. It is ordered after nix-flatpak so the two
     # never run flatpak at the same time.
+    #
+    # It hangs off default.target, NOT multi-user.target. nix-flatpak's
+    # flatpak-managed-install is itself After=multi-user.target, so a unit
+    # that multi-user.target pulls in and that waits for nix-flatpak is a
+    # cycle. Measured 2026-12-01: every boot logged "Found ordering cycle ...
+    # Job flatpak-nvidia-gl.service/start deleted", so the unit never ran.
+    # Hanging off default.target copies nix-flatpak's own ordering.
     systemd.services.flatpak-nvidia-gl =
       let
         want = "org.freedesktop.Platform.GL.nvidia-"
@@ -67,9 +74,10 @@ in
       in
       lib.mkIf config.arctic.gpu.nvidia.enable {
         description = "Keep the Flatpak NVIDIA GL extension matching the driver (${want})";
-        wantedBy = [ "multi-user.target" ];
+        wantedBy = [ "default.target" ];
         wants = [ "network-online.target" ];
         after = [
+          "multi-user.target"
           "network-online.target"
           "flatpak-managed-install.service"
         ];
