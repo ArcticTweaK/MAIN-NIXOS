@@ -337,6 +337,14 @@ marker for stateful defaults, not a version number.
 resolvectl status
 # and this must stay SILENT while browsing (all queries on :853, not :53)
 sudo tcpdump -ni any port 53
+# The Ethernet link must list NO DNS servers of its own, and a bare name must
+# fail instantly. A 20 s hang means DHCP DNS is back (see dns.nix ignoreDhcpDns).
+resolvectl status | grep -A3 'Link .*enp'
+time resolvectl query nas             # expect: fast failure, not a timeout
+
+# Disk health (monthly scrub + smartd, disk/health.nix)
+sudo btrfs scrub status /
+sudo smartctl -H /dev/nvme0n1
 
 # Firewall
 sudo nft list ruleset | head -40      # input policy drop, only 53317 open
@@ -387,7 +395,9 @@ flatpak run org.vinegarhq.Sober
 
 Do not `flatpak install --user` it in that account — that duplicates ~2 GiB
 for no benefit and puts an undeclared install on a host where
-`arctic.apps.flatpak.uninstallUnmanaged = true`.
+`arctic.apps.flatpak.uninstallUnmanaged = true`. Do not install SYSTEM
+flatpaks from that account either. It needs an admin password, and since
+2026-12-02 that prompt names `nobody` and cannot succeed (see below).
 
 Switch accounts at the SDDM greeter, not with `su`: the point is a separate
 Plasma session with its own `/run/user/<uid>`.
@@ -403,6 +413,35 @@ sudo -u sandbox -- ls -a -- "$HOME"      # expect: Permission denied
 
 `Permission denied` is the pass condition. If it lists your files, stop and
 fix `/home/arctic` (it should be `drwx------`; `homeMode` defaults to `700`).
+
+Files are only half of it. **Localhost servers you run** (a VSCodium Five
+Server, a dev server, Jupyter, an app's local API) answer every account on the
+machine, whatever your home's mode. On 2026-12-02 a Five Server on
+`127.0.0.1:5500` was serving a workspace listing to `sandbox`.
+`arctic.core.users.isolation.blockLoopback` stops that. Prove it with any
+server of yours that is running:
+
+```bash
+python3 -m http.server 8765 --bind 127.0.0.1 &   # or your real server
+curl -m 3 -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/                  # expect: 200
+sudo -u sandbox curl -m 3 -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/  # expect: 000 after 3 s (blocked)
+sudo nft list table inet arctic-isolation | grep counter                            # drop counter goes up
+kill %1
+```
+
+**Never type arctic's password inside the sandbox session.** It is your sudo
+password. With `isolation.blockAdminPrompts` on, no genuine prompt in that
+session ever asks for it: polkit prompts there name `nobody` and cannot
+succeed. So **a sandbox prompt asking for arctic's password is fake, always.**
+To install something, do it from your own account. System Flatpaks are visible
+to every account. Check the rule from a terminal in the sandbox session:
+`pkexec true` should say it is authenticating as `nobody`.
+
+This matters more than usual here. The sandbox runs closed-source third-party
+binaries (Sober, and `mk` via `mk-install-both`). Those are exactly the
+"actively hostile code" case the `isolated` option says it cannot contain.
+These two settings close the two holes found so far. They do not make the
+account a sandbox. For a binary you actually distrust, use a VM.
 
 ### Routine wipe
 

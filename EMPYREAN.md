@@ -17,8 +17,11 @@ It is written to be read **in full** by a machine. Nothing here is decorative.
 
 Last full audit of this document against the source: **2026-08-02**, at commit
 `cd2f775`. Partially updated **2026-10-05** for the radio split and Bluetooth
-(§01, §11, §14, §17.1, §20.5, §25, §26, §28, Appendix A); sections not listed
-there have not been re-audited since the date above.
+(§01, §11, §14, §17.1, §20.5, §25, §26, §28, Appendix A). **2026-12-02**: a
+full check of the LIVE MACHINE against the config. It corrected §01, §06.2,
+§11.2, §11.4, §12.19, §17.1–§17.3, §26, §28 and Appendix B. That was a machine
+check, not a line-by-line re-audit of this document; sections not listed have
+not been re-audited since 2026-08-02.
 
 ---
 
@@ -162,7 +165,7 @@ repository:     ~/nixos-config  (public: github.com/ArcticTweaK/MAIN-NIXOS)
 kind:           single-host flake-based NixOS configuration
 option-namespace: arctic.*
 hosts:          [arctic]
-users:          [arctic, root]
+users:          [arctic, root, sandbox]   # sandbox = isolated, uid 1002, no groups
 platform:       x86_64-linux
 channel:        nixos-unstable
 stateVersion:   "24.11"        # system AND home. NEVER bump.
@@ -172,8 +175,10 @@ desktop:        KDE Plasma 6 on Wayland, SDDM greeter, X11 fallback session
 theme:          Sweet Ambar Blue (assembled part-by-part, NO Global Theme)
 shell:          fish  (system-enabled, home-manager-configured) + starship
 terminal:       kitty, Tokyo Night, JetBrainsMono Nerd Font, 0.90 opacity
-gpu:            NVIDIA proprietary, open kernel module, stable branch, VA-API
-audio:          PipeWire, 32-sample quantum @ 48 kHz, rtkit
+gpu:            NVIDIA proprietary, open kernel module, PINNED 595.112.07, VA-API
+                (620.73.04 black-screened at boot on 2026-12-01)
+audio:          PipeWire @ 48 kHz, rtkit. lowLatency is ON but has never
+                taken effect: live quantum is 1024, not 32 (§28)
 
 firewall:       nftables, default DROP, exactly one port open (53317 LocalSend)
 dns:            systemd-resolved, Quad9, strict DoT + strict DNSSEC, NO fallback
@@ -596,28 +601,35 @@ the system.
 until their options are set.** That is the same Law 2 discipline the local
 modules follow, applied to code this repo does not own.
 
-### 06.2 Locked revisions as of this audit
+### 06.2 Locked revisions as of 2026-12-02
 
 | Input | Rev (short) | Locked |
 |---|---|---|
-| `nixpkgs` | `e72e4f299401` | 2026-08-04 |
-| `nur` | `6b9a34c9b41c` | 2026-08-04 |
-| `lanzaboote` | `f142433bdbef` | 2026-08-03 |
-| `plasma-manager` | `a19a2a029fa1` | 2026-08-03 |
-| `home-manager` | `bf9ce9fec78f` | 2026-07-31 |
-| `nix-flatpak` | `20d42f0ee98c` | 2026-07-06 |
-| `sops-nix` | `f1406619a388` | 2026-07-04 |
-| `disko` | `ff8702b4de27` | 2026-06-11 |
-| `impermanence` | `7b1d382faf60` | 2026-01-27 |
+| `nixpkgs` | `e713fda5ec9f` | 2026-11-28 |
+| `home-manager` | `143473a3f5ea` | 2026-12-02 (first lock reporting release 27.05) |
+| `nixcord` | `e1d94ed44661` | 2026-11-29 |
+| `nur` | `fdba1daf46f1` | 2026-11-05 |
+| `sops-nix` | `b18e01ce148e` | 2026-11-02 |
+| `impermanence` | `fa627f4c8b8e` | 2026-10-23 |
+| `disko` | `cedd626e11b6` | 2026-10-20 |
+| `lanzaboote` | `4b98333073bd` | 2026-10-17 |
+| `nix-flatpak` | `02656785ab21` | 2026-10-10 |
+| `plasma-manager` | `a19a2a029fa1` | 2026-08-03 (= upstream trunk head; upstream has been quiet since) |
 
-Kernel at this pin: **6.12.101** (`linuxPackages_6_12`). The pin is doing its
-job — updates deliver patch bumps inside 6.12.x rather than jumping to a kernel
-the NVIDIA out-of-tree module may not build against.
+Kernel at this pin: **6.12.119** (`linuxPackages_6_12`), NVIDIA **595.112.07**
+(`gpu.nvidia.pinnedDriver`, §12.10). The pin is doing its job — updates deliver
+patch bumps inside 6.12.x rather than jumping to a kernel the NVIDIA
+out-of-tree module may not build against.
+
+The nixcord repository moved from `FlameFlag/nixcord` to `4evy/nixcord`
+(observed 2026-12-02). GitHub redirects the old URL, which `flake.nix` still
+uses.
 
 `flake.lock` also contains **transitive** nodes: `crane`, `rust-overlay`,
 `flake-parts`, `pre-commit`, `flake-compat`, and second copies of nixpkgs
-(`nixpkgs`, pinned 2026-01-16) and home-manager (`home-manager_2`) pulled in by
-lanzaboote. **Those are not what the system builds against** — the root
+(`nixpkgs`, pinned 2026-01-16) and home-manager (`home-manager_2`). Those two
+come from **impermanence**, whose inputs do not follow ours (lanzaboote's do).
+**Those are not what the system builds against** — the root
 `nixpkgs` input resolves to the node named `nixpkgs_2`. If you read `flake.lock`
 by hand, check `nodes.root.inputs` before believing a revision.
 
@@ -1022,6 +1034,9 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `core.users.primary.hashedPassword` | users.nix | nullOr str | `null` | `null` |
 | `core.users.primary.hashedPasswordFile` | users.nix | nullOr path | `null` | **set by `security.secrets`** |
 | `core.users.isolated` | users.nix | attrsOf submodule | `{ }` | **`sandbox`** (was `roblox-play` until 2026-12-01); each entry also gets `sudo reset-<name>` |
+| `core.users.isolated.<name>.uid` | users.nix | nullOr int | `null` | **`1002`** (pinned 2026-12-02; `blockLoopback` matches the number) |
+| `core.users.isolation.blockLoopback` | users.nix | bool | false | **true** (2026-12-02) — nftables table `inet arctic-isolation` drops replies from uid 1000–29999 sockets to connections an isolated uid opened over `lo` |
+| `core.users.isolation.blockAdminPrompts` | users.nix | bool | false | **true** (2026-12-02) — polkit admin prompts from isolated accounts authenticate as `nobody`, never a wheel user |
 
 ### 11.3 `arctic.desktop.*` / `arctic.gpu.*` — `modules/nixos/desktop/`
 
@@ -1059,6 +1074,10 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `disk.impermanence.enable` | impermanence.nix | bool | false | false (staged) |
 | `disk.impermanence.root` | impermanence.nix | str | `"/persist"` | — |
 | `disk.impermanence.wipeHome` | impermanence.nix | bool | false | false |
+| `disk.health.scrub.enable` | health.nix | bool | false | **true** (2026-12-02; the filesystem had never been scrubbed) |
+| `disk.health.scrub.interval` | health.nix | str | `"monthly"` | — |
+| `disk.health.scrub.fileSystems` | health.nix | listOf str | `[ "/" ]` | — (one entry per filesystem, not per subvolume) |
+| `disk.health.smart.enable` | health.nix | bool | false | **true** (2026-12-02) — smartd + `smartctl`; journal + `wall`, deliberately no desktop pop-ups |
 
 ### 11.5 `arctic.gaming.*` — `modules/nixos/gaming/`
 
@@ -1735,7 +1754,17 @@ taking authority removed nothing.
 
 ### 12.19 `arctic.disk` — `disk/`
 
-See §19.
+See §19 for disko and impermanence.
+
+`disk.health` (`health.nix`, added 2026-12-02) is the maintenance half: a
+monthly `btrfs scrub` of `/` (one filesystem, so one entry, whichever subvolume
+it starts from) and `smartd`. The baseline it was added against, measured
+2026-12-02: every btrfs device error counter 0, `scrub status` "no stats
+available" (never scrubbed); NVMe SMART PASSED, spare 100%, 24% used, 135 TB
+written, 0 media errors, 142 unsafe shutdowns of 507 power cycles. smartd
+reports to the journal and `wall` only. Desktop pop-ups through
+`systembus-notify` are left off on purpose, because that service lets any local
+account (including an isolated one) post a notification into every session.
 
 ---
 
@@ -2183,6 +2212,7 @@ section to consult when reasoning about behaviour rather than configuration.
 | `ydotoold` | `apps/utilities.nix` (`automation`) | creates the `ydotool` group |
 | `gamemoded` | `gaming/performance.nix` | |
 | `gpg-agent` | `security/gpg.nix` | user unit, SSH support on |
+| `smartd` | `disk/health.nix` | since 2026-12-02; journal + `wall` |
 | `upower`, `power-profiles-daemon`, `udisks2`, `accounts-daemon` | plasma6 | pulled in by the desktop |
 
 **Deliberately not running:** `sshd`, `clamd` (the resident ClamAV daemon —
@@ -2196,7 +2226,8 @@ section to consult when reasoning about behaviour rather than configuration.
 
 | Timer | Schedule | From |
 |---|---|---|
-| `nix-gc` | weekly, `--delete-older-than 7d` | `core/nix.nix` |
+| `nix-gc` | weekly (Mon 00:00); keeps the **3 newest** system generations (`nix-env --delete-generations +3` as ExecStartPre), `nix.gc.options = ""` | `core/nix.nix` (`gc.keepGenerations`) |
+| `btrfs-scrub@-` | monthly, `Persistent` | `disk/health.nix` (since 2026-12-02) |
 | `clamav-scheduled-scan` | `Sun 03:00`, `Persistent`, `RandomizedDelaySec=30m` | `security/clamav.nix` |
 | `clamav-freshclam` | 12× daily | `security/clamav.nix` |
 | flatpak auto-update | weekly | `apps/flatpak.nix` |
@@ -2216,8 +2247,22 @@ deduplication happens as paths are added.
 | `/run/podman/podman.sock` | Docker-compatible unix socket | local, `dockerCompat` |
 | `/run/libvirt/*` | libvirt sockets | local, `libvirtd` group |
 
-**Nothing else listens.** There is no sshd; there is nothing to jail, which is
-why fail2ban is absent (§25).
+**Nothing else listens system-wide.** There is no sshd; there is nothing to
+jail, which is why fail2ban is absent (§25).
+
+**User apps DO listen on loopback, and loopback is shared by every local
+account.** Measured 2026-12-02, with `ss -tlnp`:
+
+| Address | What |
+|---|---|
+| `127.0.0.1:5500` | VSCodium Five Server, serving a directory listing of a workspace under `/home/arctic` |
+| `127.0.0.1:6463` | Equibop arRPC |
+| two random ports | VSCodium internals |
+
+The firewall cannot help here, because it trusts `lo`. Home mode 700 does not
+help either: a TCP socket is not a file. `core.users.isolation.blockLoopback`
+(since 2026-12-02) closes this for isolated accounts. Their loopback
+connections get no replies from sockets owned by uid 1000–29999.
 
 ### 17.4 Paths this configuration creates or owns
 
@@ -3654,6 +3699,37 @@ bootable first.
 writes it — `arctic.core.users.primary.hashedPasswordFile` is set from
 `security/secrets.nix`, not from `core/users.nix` (§14.3).
 
+**Switch User (or login) gives a black screen about one time in three.** KWin
+6.8.3 crashes if the mouse moves during its first second. libinput delivers a
+pointer-motion event inside `InputRedirection::setupInputBackends()`, and
+`syncTabletWithMouse()` runs on a half-built object (`this=0x0`, SIGSEGV).
+Captured three times on 2026-12-01 by `security.kernel.crashBacktraces`,
+identical stacks. It is upstream KDE bug 528890 (plus about nine
+duplicates), a 6.8.3 regression, unfixed as of 2026-12-02. It is not NVIDIA
+and not HDR. **Workaround: do not touch the mouse for ~2 s after clicking
+Switch User or submitting a login.** If it does go black, Ctrl+Alt+F1/F2
+gets you back. The real fix is a nixpkgs bump that carries a fixed KWin.
+
+**KRunner, Spectacle and the Baloo runner all abort with "no Qt platform plugin
+could be initialized".** You logged in AGAIN as a user who already had a
+session (Switch User → the same account). The second `startplasma` imports its
+environment into that user's systemd manager (`XDG_SESSION_ID`, `XDG_VTNR`),
+and when it exits it unsets `WAYLAND_DISPLAY` there. From then on, every app
+systemd or D-Bus starts for you has no compositor. Seen 2026-12-01 15:46 →
+2026-12-02: `systemctl --user show-environment` showed the dead session 8 and no
+`WAYLAND_DISPLAY`. Fix: log out and back in, or from a terminal in the real
+session run `dbus-update-activation-environment --systemd WAYLAND_DISPLAY
+DISPLAY XDG_SESSION_ID=<n> XDG_VTNR=<n>` and then `systemctl --user
+reset-failed`. Prevention: to reach your own running session from the greeter,
+pick it from the session list or switch VT. Do not log in to it a second time.
+
+**A wired connection created by hand gets DHCP DNS back.** Only the declared
+`Wired` profile (`network/dns.nix`, priority 10) has `ignore-auto-dns`.
+NetworkManager.conf cannot set it as a default (it logs "unknown key" and
+ignores it; that is how the Aug 7 fix silently failed for four months).
+`resolvectl status` should show NO DNS servers on the Ethernet link, and
+`resolvectl query nas` should fail instantly instead of hanging.
+
 ---
 
 ## 27 — Upstream schema notes
@@ -3706,6 +3782,16 @@ comment (§00.2).
 | `modules/nixos/desktop/themes.nix` + `pkgs/sweet-ambar-blue/default.nix` headers | cross-reference "EMPYREAN.md §10" / "§13" | this document has been renumbered; theming is now **§18** |
 | `modules/nixos/network/base.nix`, `wifiMacAddress` | describes an active policy | inert on this host while `security.kernel.disableWifi = true` blacklists `iwlwifi` (the manifest notes this; the module does not) |
 | `modules/nixos/desktop/audio.nix`, `lowLatency` | claims it pins the quantum to 32 samples @ 48 kHz (~0.67 ms) | **it has never done so.** It writes `context.properties` as nested JSON (`{"default":{"clock":{"quantum":32}}}`) where PipeWire reads a flat dict keyed on the literal string `"default.clock.quantum"`, so the clamp is silently ignored. Measured 2026-10-05 on the running system: `pw-metadata -n settings` reports `clock.quantum 1024`, `min-quantum 32`, `max-quantum 2048` — PipeWire's own defaults. nixpkgs' own example for this option quotes the dotted keys flat for exactly this reason. **Fixing it is a real behaviour change to game/voice audio, not a cleanup**, which is why it is recorded here rather than quietly corrected: the 32-sample quantum would take effect for the first time, and it is also the clamp that would then fight A2DP (see the comment block in `desktop/bluetooth.nix`) |
+
+Fixed 2026-12-02: `modules/nixos/network/dns.nix` said `ignoreDhcpDns`
+"survives new connections" through NetworkManager.conf `[connection]`
+defaults. NetworkManager rejects those keys and had ignored them every boot
+since 2026-08-07, so DHCP resolvers and the ISP search domain were back on
+enp4s0 (no plaintext leak, since strict DoT held and tcpdump saw 0 packets
+on :53, but single-label lookups hung for 20 s or more). This was a code bug,
+not just a doc bug. It is now a declared `ensureProfiles` wired profile. Also
+corrected then: §01 (users, GPU pin), §06.2 (lock table, the
+duplicate-nixpkgs source), §17.1–§17.3.
 
 Fixed since the first audit: the `README.md` staging table (now reflects
 `managePasswords`, `useDisko`, `uninstallUnmanaged` and `secureboot` all on);
@@ -3888,6 +3974,7 @@ a useful proxy for where the complexity is.
 | 113 | `modules/nixos/desktop/themes.nix` | theme packages (the assets half) |
 | 107 | `modules/nixos/core/users.nix` | primary user, groups, password sourcing |
 | 105 | `modules/nixos/network/firewall.nix` | nftables/iptables backend + assertions |
+| 96 | `modules/nixos/disk/health.nix` | monthly btrfs scrub + smartd (added 2026-12-02) |
 | 93 | `modules/nixos/security/clamav.nix` | freshclam + a sandboxed scan timer |
 | 92 | `modules/nixos/core/nix.nix` | daemon settings, trusted users, GC |
 | 89 | `modules/nixos/security/secrets.nix` | sops-nix wiring, password sourcing |

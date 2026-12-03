@@ -117,9 +117,94 @@ in
               default = [ ];
               description = "Packages added to this account's user profile.";
             };
+            options.uid = lib.mkOption {
+              type = lib.types.nullOr lib.types.int;
+              default = null;
+              description = ''
+                Fixed uid. Required while `isolation.blockLoopback` is on,
+                because the nftables rules match the NUMBER. A name would
+                have to be resolved when the ruleset is checked, and the
+                build sandbox's /etc/passwd has no such user. Set it to the
+                uid the account already has (`id -u <name>`). A different
+                number re-owns nothing and leaves the old home unreadable.
+              '';
+            };
           }
         )
       );
+    };
+
+    isolation = {
+      blockLoopback = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Stop isolated accounts from getting answers from the primary
+          user's localhost servers.
+
+          WHY: home mode 700 separates FILES, but a TCP listener on
+          127.0.0.1 answers every local uid. Measured 2026-12-02: VSCodium's
+          Five Server on 127.0.0.1:5500 served a directory listing of a
+          workspace under /home/arctic to any account, while `sandbox` was
+          logged in. Equibop's arRPC (:6463) and VSCodium's internal ports
+          were reachable the same way. Any dev server, Jupyter, or app
+          "local API" you start is in the same position.
+
+          HOW: nftables cannot see who owns the RECEIVING socket of a new
+          connection, but it can see who sends each packet. Connections an
+          isolated uid opens over `lo` get a conntrack mark. Reply packets on
+          a marked connection are dropped when they come from a socket
+          owned by a normal user (uid 1000-29999) other than the isolated
+          accounts. The TCP handshake never completes, so no data comes back.
+          Not affected:
+            - the isolated account's own localhost servers
+            - system services: systemd-resolved's stub, Tor's SOCKS port,
+              anything run by root or a system uid
+            - traffic the primary user starts
+
+          LIMITS:
+            - UDP datagrams still ARRIVE at your sockets (replies are
+              dropped), so the sandbox can push data in but not get any out.
+            - Unix sockets are out of nftables' reach entirely. They stay
+              protected by their own permissions (/run/user/1000 is 0700,
+              and X11/Xwayland needs the cookie in your home).
+            - Isolated accounts can still reach EACH OTHER.
+
+          Test after switching (both from your own account):
+            sudo -u <isolated> curl -m 3 http://127.0.0.1:<your port>/   -> timeout
+            curl -m 3 http://127.0.0.1:<your port>/                      -> works
+        '';
+      };
+
+      blockAdminPrompts = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Make every polkit admin prompt raised from an isolated account
+          authenticate as `nobody`, an account with no password, instead of
+          a wheel user.
+
+          WHY: Seen 2026-12-01: a Flatpak install started inside the
+          sandbox session raised a real polkit prompt for arctic's
+          password, the password was typed, and it worked. That password is
+          the sudo password. Code running in that session could fake the
+          same dialog and capture the password, and the user would have no
+          way to tell it from the real one. With this on, no real prompt in
+          an isolated session ever asks for a wheel user's password. So the
+          rule for the user is simple: a sandbox prompt asking for arctic's
+          password is FAKE, always.
+
+          It changes only actions that already require ADMIN
+          authentication. Things polkit allows an active session outright
+          (rtkit realtime audio, mounting your own USB stick, suspend and
+          shutdown) are untouched. Install software from the primary
+          account instead. System Flatpaks are visible to every account.
+
+          Mechanism: a polkit admin rule in /etc/polkit-1/rules.d/05-*.
+          It sorts before 10-nixos.rules, whose rule names wheel as the
+          admin group. Polkit stops at the first admin rule that answers
+        '';
+      };
     };
 
     mutableUsers = lib.mkOption {
@@ -147,6 +232,20 @@ in
           "arctic.core.users.isolated must not redeclare the primary user "
           + ''"${cfg.primary.name}".'';
       }
+      {
+        assertion =
+          cfg.isolation.blockLoopback
+          -> lib.all (u: u.uid != null) (lib.attrValues cfg.isolated);
+        message = ''
+          arctic.core.users.isolation.blockLoopback needs a fixed uid on every
+          isolated account (arctic.core.users.isolated.<name>.uid). Use the
+          uid it already has: `id -u <name>`.
+        '';
+      }
+      {
+        assertion = cfg.isolation.blockLoopback -> config.networking.nftables.enable;
+        message = "arctic.core.users.isolation.blockLoopback requires the nftables firewall backend.";
+      }
     ];
 
     users.users = {
@@ -165,8 +264,54 @@ in
           isNormalUser = true;
           inherit (u) description packages;
           extraGroups = [ ];
-        })
+        } // lib.optionalAttrs (u.uid != null) { inherit (u) uid; })
         cfg.isolated;
+
+    # isolation.blockLoopback — see the option for the reasoning. Its own
+    # table, so the NixOS firewall's `iifname "lo" accept` is untouched and
+    # this can be read (and removed) on its own: `sudo nft list table inet
+    # arctic-isolation`. The mark is one bit, ORed in, so any other user of
+    # conntrack marks keeps its bits.
+    networking.nftables.tables.arctic-isolation =
+      lib.mkIf (cfg.isolation.blockLoopback && cfg.isolated != { })
+        (
+          let
+            uids = lib.concatMapStringsSep ", " (u: toString u.uid) (lib.attrValues cfg.isolated);
+            bit = "0x00100000";
+          in
+          {
+            family = "inet";
+            content = ''
+              chain output {
+                type filter hook output priority filter; policy accept;
+
+                # A new connection opened by an isolated account over loopback.
+                oifname "lo" ct state new meta skuid { ${uids} } ct mark set ct mark | ${bit}
+
+                # A normal user's socket answering one of those: drop it.
+                oifname "lo" ct direction reply ct mark & ${bit} == ${bit} meta skuid 1000-29999 meta skuid != { ${uids} } counter drop
+              }
+            '';
+          }
+        );
+
+    # isolation.blockAdminPrompts — see the option for the reasoning.
+    environment.etc."polkit-1/rules.d/05-arctic-isolated.rules" =
+      lib.mkIf (cfg.isolation.blockAdminPrompts && cfg.isolated != { })
+        {
+          text = ''
+            // Generated by arctic.core.users.isolation.blockAdminPrompts.
+            // Admin prompts from isolated accounts authenticate as `nobody`
+            // (no password), never as a wheel user.
+            polkit.addAdminRule(function(action, subject) {
+              var isolated = ${builtins.toJSON (lib.attrNames cfg.isolated)};
+              if (isolated.indexOf(subject.user) >= 0) {
+                return ["unix-user:nobody"];
+              }
+              return null;
+            });
+          '';
+        };
 
     # `sudo reset-<name>`: routine wipe of an isolated account, for when it
     # is used to try things you would not run as yourself. It logs the

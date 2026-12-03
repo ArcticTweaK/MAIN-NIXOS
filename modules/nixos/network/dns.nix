@@ -125,6 +125,23 @@ in
         `ignore-auto-dns` covers BOTH halves — NetworkManager drops the
         nameservers and the search domains together.
 
+        HOW IT IS APPLIED, and the first attempt that silently did nothing:
+        from 2026-08-07 to 2026-12-02 this wrote `ipv4/ipv6.ignore-auto-dns`
+        into NetworkManager.conf's [connection] section as a global default.
+        NetworkManager does not accept those two keys there. Every boot it
+        logged "config: unknown key 'ipv4.ignore-auto-dns' in section
+        [connection]" and ignored them, so the leak above was back.
+        Measured 2026-12-02: router resolvers plus `search.charter.net` on
+        enp4s0, and `resolvectl query nas` still hanging at 20 s.
+
+        It is now a DECLARED wired profile (ensureProfiles) with
+        ignore-auto-dns set on the profile itself, where NetworkManager does
+        honour it. The profile is not tied to an interface name, so it
+        matches any Ethernet NIC. Its autoconnect-priority beats a
+        hand-made or auto-created wired profile, so it is the one that
+        activates at boot. Wi-Fi profiles are NOT covered: on a host that
+        uses Wi-Fi, set ignore-auto-dns on each Wi-Fi profile too.
+
         Turn this OFF if a network's internal names must resolve through its
         own resolver (a corporate LAN, a VPN with split-horizon DNS). On a
         desktop that only ever needs public names plus mDNS `.local`, leaving
@@ -167,16 +184,34 @@ in
     # keeping it next to `Domains = [ "~." ]` is what stops someone "tidying"
     # one of the two and silently reopening the hole. Guarded so it does
     # nothing on a host that does not run NetworkManager.
-    networking.networkmanager.settings = lib.mkIf
+    #
+    # A declared profile rather than `nmcli connection modify …`, so a wipe
+    # cannot silently reopen the hole. NOT NetworkManager.conf [connection]
+    # defaults: NM rejects ignore-auto-dns there (see the option docs).
+    networking.networkmanager.ensureProfiles.profiles = lib.mkIf
       (cfg.ignoreDhcpDns && config.arctic.network.manager.enable)
       {
-        # NetworkManager.conf [connection] sets defaults for every connection,
-        # so this survives new connections being created — unlike setting
-        # ignore-auto-dns per connection with nmcli, which is imperative state
-        # a wipe destroys.
-        connection = {
-          "ipv4.ignore-auto-dns" = true;
-          "ipv6.ignore-auto-dns" = true;
+        wired-no-dhcp-dns = {
+          connection = {
+            id = "Wired";
+            # Fixed so the profile keeps its identity across rebuilds and
+            # reboots (NM's tools key on the UUID, not the name).
+            uuid = "2afb38f8-a6f6-4f50-9058-469a579109bf";
+            type = "ethernet";
+            autoconnect = true;
+            # Higher wins. NM's auto-created "Wired connection 1" sits at
+            # -999, and arctic's old hand-made profile at -100.
+            autoconnect-priority = 10;
+          };
+          ipv4 = {
+            method = "auto";
+            ignore-auto-dns = true;
+          };
+          ipv6 = {
+            method = "auto";
+            addr-gen-mode = "stable-privacy";
+            ignore-auto-dns = true;
+          };
         };
       };
 

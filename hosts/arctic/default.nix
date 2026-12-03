@@ -134,6 +134,9 @@
         # `sudo reset-sandbox`.
         sandbox = {
           description = "Sandbox";
+          # The uid it was created with on 2026-12-01 (`id -u sandbox`).
+          # Pinned because isolation.blockLoopback matches the number.
+          uid = 1002;
           packages = [
             (pkgs.writeShellApplication {
               name = "mk-install-both";
@@ -160,6 +163,17 @@
             })
           ];
         };
+      };
+
+      # Added 2026-12-02. The sandbox runs closed-source third-party
+      # binaries (Sober, mk). The full check found two holes that home mode
+      # 700 does not cover: a VSCodium Five Server on 127.0.0.1:5500 was
+      # serving a workspace to any local uid, and a Flatpak install inside
+      # the sandbox prompted for (and got) arctic's password. See both
+      # option docs for the mechanism and the test.
+      users.isolation = {
+        blockLoopback = true;
+        blockAdminPrompts = true;
       };
 
       packages.database = true; # postgresql
@@ -631,6 +645,14 @@
       impermanence = {
         enable = false;
         wipeHome = false;
+      };
+
+      # Added 2026-12-02 after the full check found this filesystem had never
+      # been scrubbed and nothing was watching SMART. One btrfs filesystem
+      # (all subvolumes on cryptroot), so "/" covers the whole disk.
+      health = {
+        scrub.enable = true;
+        smart.enable = true;
       };
     };
   };
