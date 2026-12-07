@@ -504,8 +504,8 @@ modules/nixos/              SYSTEM level — one machine, all users.
     default.nix             flatpak browsers dev media office utilities RE
     flatpak.nix             declarative Flatpak (Sober/Roblox is the reason)
     browsers.nix            Brave, Tor Browser, Ladybird
-    dev.nix                 kitty, claude-code, devtoolbox, VSCodium, PyCharm,
-                            .NET SDK
+    dev.nix                 kitty, claude-code, gh, devtoolbox, VSCodium,
+                            PyCharm, .NET SDK, ChatGPT + codex
     media.nix               VLC, OBS, GIMP, Navidrome, Jellyfin, qBittorrent
     office.nix              LibreOffice, Obsidian
     utilities.nix           monitors, archives, file managers, ventoy,
@@ -622,16 +622,17 @@ patch bumps inside 6.12.x rather than jumping to a kernel the NVIDIA
 out-of-tree module may not build against.
 
 The nixcord repository moved from `FlameFlag/nixcord` to `4evy/nixcord`
-(observed 2026-12-02). GitHub redirects the old URL, which `flake.nix` still
-uses.
+(observed 2026-12-02). Since 2026-12-03 `flake.nix` uses the new owner. The
+lock was moved by hand to the same rev (`e1d94ed`, which exists under the new
+owner), so the move changed no content.
 
 `flake.lock` also contains **transitive** nodes: `crane`, `rust-overlay`,
-`flake-parts`, `pre-commit`, `flake-compat`, and second copies of nixpkgs
-(`nixpkgs`, pinned 2026-01-16) and home-manager (`home-manager_2`). Those two
-come from **impermanence**, whose inputs do not follow ours (lanzaboote's do).
-**Those are not what the system builds against** — the root
-`nixpkgs` input resolves to the node named `nixpkgs_2`. If you read `flake.lock`
-by hand, check `nodes.root.inputs` before believing a revision.
+`flake-parts`, `pre-commit`, `flake-compat`. Until 2026-12-03 it also held
+second copies of nixpkgs (pinned 2026-01-16) and home-manager, both from
+**impermanence**, whose inputs did not follow ours. They now do, and the two
+nodes are gone. Node names do not always match input names: the root `nixpkgs`
+input resolves to the node named `nixpkgs_2`. If you read `flake.lock` by hand,
+check `nodes.root.inputs` before believing a revision.
 
 ### 06.3 Outputs
 
@@ -1037,6 +1038,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `core.users.isolated.<name>.uid` | users.nix | nullOr int | `null` | **`1002`** (pinned 2026-12-02; `blockLoopback` matches the number) |
 | `core.users.isolation.blockLoopback` | users.nix | bool | false | **true** (2026-12-02) — nftables table `inet arctic-isolation` drops replies from uid 1000–29999 sockets to connections an isolated uid opened over `lo` |
 | `core.users.isolation.blockAdminPrompts` | users.nix | bool | false | **true** (2026-12-02) — polkit admin prompts from isolated accounts authenticate as `nobody`, never a wheel user |
+| *(no option)* | users.nix | — | — | whenever `isolated` is non-empty, a systemd user-environment generator sets `POWERDEVIL_NO_DDCUTIL=1` for isolated accounts only. They are not in `i2c`, so powerdevil's DDC probe logged 472 EACCES lines in one boot (2026-12-01). The primary user keeps DDC brightness (2026-12-03) |
 
 ### 11.3 `arctic.desktop.*` / `arctic.gpu.*` — `modules/nixos/desktop/`
 
@@ -1927,7 +1929,7 @@ option in another. Several of these couplings fail *silently*.
 | `arctic.gpu.nvidia.vaapi` | adds `nvidia-vaapi-driver` to `hardware.graphics.extraPackages` | `desktop/gpu.nix` |
 | `arctic.virt.libvirt.enable` | adds `iommu=pt` to `boot.kernelParams` | `security/kernel.nix` |
 | `arctic.virt.libvirt.enable` | opens UDP 53/67 and TCP 53 on `virbr0` in the host firewall | `virt/libvirt.nix` |
-| `arctic.apps.flatpak.enable` + `arctic.gpu.nvidia.enable` | `flatpak-nvidia-gl.service` keeps exactly one `org.freedesktop.Platform.GL.nvidia-<driver>` Flatpak extension, matching the built driver; without it every Flatpak (Sober) loses the GPU after a driver bump | `apps/flatpak.nix` |
+| `arctic.apps.flatpak.enable` + `arctic.gpu.nvidia.enable` | `flatpak-nvidia-gl.service` keeps exactly one `org.freedesktop.Platform.GL.nvidia-<driver>` Flatpak extension, matching the built driver; without it every Flatpak (Sober) loses the GPU after a driver bump. Since 2026-12-03 it also removes the pins of old GL.nvidia versions: `flatpak install` pins a runtime and `uninstall` leaves the pin, so a stale `nvidia-620-73-04` pin was left after the 595 downgrade | `apps/flatpak.nix` |
 | `arctic.security.kernel.initOnFree` | adds `init_on_free=1` to `boot.kernelParams` | `security/kernel.nix` |
 | `arctic.security.kernel.crashBacktraces` | turns systemd-coredump on with `Storage=none`, `ProcessSizeMax=4G`, and masks Plasma's `drkonqi-coredump-processor@` (no core means no crash dialog, and it crash-looped); off means `kernel.core_pattern = core` | `security/kernel.nix` |
 | `arctic.core.boot.kernelPackage` | selects which NVIDIA driver build exists (`boot.kernelPackages.nvidiaPackages.<branch>`, or `mkDriver` of the pin) | `desktop/gpu.nix` |
@@ -2142,7 +2144,7 @@ something is in the closure.
 | `security/clamav.nix` | `clamav` (+ the `scan` shell alias) |
 | `security/secureboot.nix` | `sbctl` — installed only when Secure Boot is on, because that is when you need it for verification and recovery |
 | `apps/browsers.nix` | `brave tor-browser` · *ladybird:* `ladybird` |
-| `apps/dev.nix` | `kitty claude-code devtoolbox` · *editors:* `vscodium jetbrains.pycharm` · *dotnet:* `dotnet-sdk_10` |
+| `apps/dev.nix` | `kitty claude-code gh devtoolbox` · *chatgpt:* `chatgpt codex` (codex is already inside chatgpt's closure, so it adds 0 bytes) · *editors:* `vscodium jetbrains.pycharm` · *dotnet:* `dotnet-sdk_10` |
 | `apps/media.nix` | `vlc` · *creation:* `obs-studio gimp` · *server:* `navidrome jellyfin-desktop` · *torrent:* `qbittorrent` |
 | `apps/office.nix` | `libreoffice obsidian` |
 | `apps/utilities.nix` | *monitoring:* `btop iotop hardinfo2` (+ `nvtop` when NVIDIA) · *archives:* `unzip p7zip rsync` · *fileManagers:* `yazi superfile` · *meetings:* `zoom-us` · *usbTooling:* `ventoy-full-qt` · *automation:* `crossmacro` |
@@ -3262,6 +3264,8 @@ restore, which is why declaring it would be more complexity than value.
 | `$HOME/.cargo/bin` | `home.sessionPath` | created by rustup, not declared |
 | Hand-installed KDE themes | §18.4 | `Ant-Dark`, `Sweet-Mars`, `Sweet-cursors`, `AndromedaLauncher`, `KdeControlStation` — in `~/.local/share`, deleted by a reinstall |
 | `~/.local/share/plasma-manager/` state | plasma-manager | regenerated on activation |
+| Cellar 1.1.0 (multi-instance Roblox manager) | nothing; your own `nix profile` install of a local flake in `~/Documents/Roblox Cellar Hub` | kept imperative on purpose: a local flake input would put a home path into the repo. Reinstall with `nix profile install <path>` |
+| VSCodium Five Server (127.0.0.1:5500) | nothing; an editor extension | a habit, not config. It serves the open folder to every local account the nft rule (§11.2) does not cover. Stop it when you are done |
 
 **If you want any of §22.3 to survive a wipe, it has to move into the repo** —
 the scripts into a `pkgs/` derivation or `home.file`, the themes into `pkgs/` as
@@ -3447,6 +3451,11 @@ remove.
 3  Update flake inputs       7  Emergency clean (OVERRIDES config)
 4  Diff last two builds      8  Optimise store (already automatic)
 ```
+
+**Rebuilds show a progress bar** (since 2026-12-03). Options 1 and 2 pass
+`--log-format bar` through the script's `REBUILD_FLAGS`: a single line at the
+bottom with built/running/expected derivations and downloads. Errors still print
+in full. Delete the flag there to get the old scrolling output back.
 
 **The script holds no retention policy of its own** (since 2026-11-03). It
 reads the one in force off the RUNNING system and prints it under the menu:
@@ -3722,6 +3731,20 @@ session run `dbus-update-activation-environment --systemd WAYLAND_DISPLAY
 DISPLAY XDG_SESSION_ID=<n> XDG_VTNR=<n>` and then `systemctl --user
 reset-failed`. Prevention: to reach your own running session from the greeter,
 pick it from the session list or switch VT. Do not log in to it a second time.
+
+**Logging out gives a black screen, and nothing but the power button works.**
+Another account (e.g. `sandbox`) was still logged in. When your session ends,
+SDDM removes its display and jumps to VT 1, but it starts a fresh greeter only
+when no other session it manages is left. With the second session alive, VT 1
+stays empty. Seen 2026-12-02 20:33:37: "Removing display … Jumping to VT 1",
+and no "Greeter starting" afterwards, while sandbox's session (logged in since
+2026-12-01 19:22) was still running. **Prevention: log the other account out
+first**, or run `sudo loginctl terminate-user sandbox` from your own session
+before logging out. **Recovery without the power button:** Ctrl+Alt+F3 (or
+whichever VT the other session is on) to reach that session and log it out. Or
+use Ctrl+Alt+F6 for a text login, then `sudo systemctl restart
+display-manager`. That ends every graphical session, but it is clean, unlike a
+hard power-off (§12.19 counts 142 of those).
 
 **A wired connection created by hand gets DHCP DNS back.** Only the declared
 `Wired` profile (`network/dns.nix`, priority 10) has `ignore-auto-dns`.

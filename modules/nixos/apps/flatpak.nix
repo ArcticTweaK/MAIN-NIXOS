@@ -101,6 +101,13 @@ in
           for old in $(printf '%s\n' "$installed" | grep '^org\.freedesktop\.Platform\.GL\.nvidia-' | grep -vx "$want"); do
             flatpak --system uninstall --noninteractive "$old"
           done
+          # An explicit `flatpak install` of a runtime also PINS it, and
+          # uninstalling leaves the pin behind. Measured 2026-12-03: a pin for
+          # GL.nvidia-620-73-04 remained after 620 was removed. Drop every
+          # GL.nvidia pin except the current driver's.
+          for pin in $(flatpak --system pin | grep 'Platform\.GL\.nvidia-' | grep -v "/$want/"); do
+            flatpak --system pin --remove "$pin"
+          done
         '';
       };
 

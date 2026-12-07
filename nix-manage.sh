@@ -48,6 +48,11 @@ stage_changes() {
   fi
 }
 
+# Shared by every rebuild below. `bar` keeps a one-line progress bar
+# (done/running/expected builds and downloads) at the bottom of the screen
+# instead of a scrolling wall of output, and still prints errors in full.
+REBUILD_FLAGS=(--log-format bar)
+
 # ── Retention policy ─────────────────────────────────────────────────────────
 #  The policy is declared in the NixOS config (arctic.core.nix.gc), NOT here.
 #  This script reads it back off the RUNNING system so the two can never drift:
@@ -127,7 +132,7 @@ while true; do
     1)
       stage_changes
       info "Building and activating system..."
-      if sudo nixos-rebuild switch --flake "${FLAKE_PATH}#${FLAKE_NAME}"; then
+      if sudo nixos-rebuild switch "${REBUILD_FLAGS[@]}" --flake "${FLAKE_PATH}#${FLAKE_NAME}"; then
         ok "Rebuild successful!"
       else
         err "Rebuild failed — check errors above."
@@ -139,7 +144,7 @@ while true; do
     2)
       stage_changes
       info "Building and testing (will not persist across reboot)..."
-      if sudo nixos-rebuild test --flake "${FLAKE_PATH}#${FLAKE_NAME}"; then
+      if sudo nixos-rebuild test "${REBUILD_FLAGS[@]}" --flake "${FLAKE_PATH}#${FLAKE_NAME}"; then
         ok "Test build active — reboot to revert, or do a full switch to keep it."
       else
         err "Test build failed."

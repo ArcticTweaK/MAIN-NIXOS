@@ -40,7 +40,16 @@
     };
 
     # Ephemeral root. Staged off; see modules/nixos/disk/impermanence.nix.
-    impermanence.url = "github:nix-community/impermanence";
+    #
+    # The follows matter even while it is off. Without them the lock carried a
+    # second nixpkgs and home-manager from 2026-01-16 for impermanence alone
+    # (measured 2026-12-02, 320 days old). Its NixOS module uses only `lib`,
+    # so pointing both at ours costs nothing.
+    impermanence = {
+      url = "github:nix-community/impermanence";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.home-manager.follows = "home-manager";
+    };
 
     # Declarative Flatpak. Needed for exactly one thing with no nixpkgs
     # equivalent: org.vinegarhq.Sober, which is how Roblox runs on Linux.
@@ -59,8 +68,12 @@
     # feed only its own checks, dev shells and formatter. `follows = ""`
     # points them at this flake instead of fetching them. Measured 2026-11-30:
     # this leaves nixcord as the only new node in flake.lock.
+    #
+    # The repo moved from FlameFlag/nixcord to 4evy/nixcord (noticed
+    # 2026-12-02). GitHub was still redirecting, but a redirect is not a
+    # promise, so the URL names the new owner.
     nixcord = {
-      url = "github:FlameFlag/nixcord";
+      url = "github:4evy/nixcord";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.nixpkgs-packages.follows = "nixpkgs";
       inputs.nixpkgs-ci.follows = "nixpkgs";

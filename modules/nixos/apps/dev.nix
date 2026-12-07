@@ -61,6 +61,7 @@ in
     environment.systemPackages = with pkgs; [
       kitty # GPU-accelerated terminal (configured in home-manager)
       claude-code
+      gh # was an imperative `nix profile` install until 2026-12-03
       devtoolbox
     ]
     ++ lib.optionals cfg.editors [
@@ -75,6 +76,9 @@ in
     ]
     ++ lib.optionals cfg.chatgpt [
       chatgpt
+      # The CLI on PATH. The same store path is already inside chatgpt's
+      # closure (codex-0.172.0, checked 2026-12-02), so this adds 0 bytes.
+      codex
     ];
   };
 }

@@ -118,7 +118,10 @@ in
       max-jobs = "auto";
       cores = 0;
 
-      trusted-users = cfg.trustedUsers;
+      # nixpkgs' own config/nix.nix already adds "root" unconditionally. Passing
+      # it again made the live value [ "root" "root" ] (measured 2026-12-02).
+      # It was harmless, but invariant I1 reads `[ "root" ]`.
+      trusted-users = lib.subtractLists [ "root" ] cfg.trustedUsers;
       trusted-substituters = cfg.trustedSubstituters;
       trusted-public-keys = cfg.trustedPublicKeys;
 
