@@ -61,6 +61,10 @@ in
     environment.systemPackages = with pkgs; [
       kitty # GPU-accelerated terminal (configured in home-manager)
       claude-code
+      # Live terminal view of Claude Code token use, cost and limit resets,
+      # read from ~/.claude's local logs. Added 2026-12-07. Run `claude-monitor`
+      # (short aliases: cmonitor, ccm).
+      claude-monitor
       gh # was an imperative `nix profile` install until 2026-12-03
       devtoolbox
     ]

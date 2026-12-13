@@ -565,6 +565,14 @@
           # `vinegar` is the Studio wrapper, not this.
           "org.vinegarhq.Sober"
 
+          # Roblox Studio, via Vinegar (Wine underneath), added 2026-12-07.
+          # Flathub rather than nixpkgs' `vinegar` (same 1.9.4): Flathub is
+          # where the Vinegar project publishes it, and the sandbox limits
+          # Studio to ~/Documents and ~/Pictures, where nixpkgs' build sees all
+          # of $HOME. Runtime GNOME 50 was already installed for Flatseal, so
+          # this was an 8 MB download.
+          "org.vinegarhq.Vinegar"
+
           "com.github.tchx84.Flatseal" # per-app permission editor
           "io.github.flattool.Warehouse" # flatpak data management
           "tv.plex.PlexDesktop"
@@ -620,6 +628,7 @@
         enable = true;
         usbTooling = true;
         automation = true;
+        phone = true; # scrcpy for the Pixel 9a (GrapheneOS), added 2026-12-08
 
         # Zoom. Turned on 2026-08-02 for a meeting later that week. This is a
         # dated exception, not a standing part of the desktop — zoom-us is

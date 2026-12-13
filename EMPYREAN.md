@@ -504,7 +504,7 @@ modules/nixos/              SYSTEM level — one machine, all users.
     default.nix             flatpak browsers dev media office utilities RE
     flatpak.nix             declarative Flatpak (Sober/Roblox is the reason)
     browsers.nix            Brave, Tor Browser, Ladybird
-    dev.nix                 kitty, claude-code, gh, devtoolbox, VSCodium,
+    dev.nix                 kitty, claude-code, claude-monitor, gh, devtoolbox, VSCodium,
                             PyCharm, .NET SDK, ChatGPT + codex
     media.nix               VLC, OBS, GIMP, Navidrome, Jellyfin, qBittorrent
     office.nix              LibreOffice, Obsidian
@@ -990,6 +990,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | ~~`apps.utilities.chat`~~ | utilities.nix | removed 2026-11-30 | — | `mkRemovedOptionModule` → HM `discord.enable` |
 | `apps.utilities.meetings` | utilities.nix | bool | false | **true** |
 | `apps.utilities.usbTooling` | utilities.nix | bool | false | **true** |
+| `apps.utilities.phone` | utilities.nix | bool | false | **true** (2026-12-08) — scrcpy + adb for the Pixel 9a. No adb group: systemd 262's uaccess rules cover ADB |
 | `apps.utilities.automation` | utilities.nix | bool | false | **true** |
 
 ### 11.2 `arctic.core.*` — `modules/nixos/core/`
@@ -1734,6 +1735,7 @@ Flatpak apps on this host:
 
 ```
 org.vinegarhq.Sober            Roblox. THE reason Flatpak exists in this config.
+org.vinegarhq.Vinegar          Roblox Studio (Wine). Since 2026-12-07
 com.github.tchx84.Flatseal     per-app permission editor
 io.github.flattool.Warehouse   flatpak data management
 tv.plex.PlexDesktop
@@ -1741,6 +1743,14 @@ tv.plex.PlexDesktop
 
 `vinegar` in nixpkgs is the Roblox **Studio** wrapper, not Sober. There is no
 nixpkgs equivalent of Sober, which is the entire reason this input exists.
+
+Studio comes from Flathub too (`org.vinegarhq.Vinegar`), even though nixpkgs
+has the same version (1.9.4, checked 2026-12-07). The Flathub build is the one
+the Vinegar project publishes. Its sandbox gives Studio `~/Documents` and
+`~/Pictures` only, where the nixpkgs build runs with all of `$HOME`. Keep
+place files in `~/Documents`, or Studio cannot open them. Studio itself, and
+the Wine prefix it runs in, are downloaded and updated by Vinegar at runtime
+into `~/.var/app/org.vinegarhq.Vinegar`, not by Nix.
 
 Module details: one remote (flathub), `uninstallUnused` tied to
 `uninstallUnmanaged`, weekly auto-update, `update.onActivation = false` (on
@@ -2144,10 +2154,10 @@ something is in the closure.
 | `security/clamav.nix` | `clamav` (+ the `scan` shell alias) |
 | `security/secureboot.nix` | `sbctl` — installed only when Secure Boot is on, because that is when you need it for verification and recovery |
 | `apps/browsers.nix` | `brave tor-browser` · *ladybird:* `ladybird` |
-| `apps/dev.nix` | `kitty claude-code gh devtoolbox` · *chatgpt:* `chatgpt codex` (codex is already inside chatgpt's closure, so it adds 0 bytes) · *editors:* `vscodium jetbrains.pycharm` · *dotnet:* `dotnet-sdk_10` |
+| `apps/dev.nix` | `kitty claude-code claude-monitor gh devtoolbox` · *chatgpt:* `chatgpt codex` (codex is already inside chatgpt's closure, so it adds 0 bytes) · *editors:* `vscodium jetbrains.pycharm` · *dotnet:* `dotnet-sdk_10` |
 | `apps/media.nix` | `vlc` · *creation:* `obs-studio gimp` · *server:* `navidrome jellyfin-desktop` · *torrent:* `qbittorrent` |
 | `apps/office.nix` | `libreoffice obsidian` |
-| `apps/utilities.nix` | *monitoring:* `btop iotop hardinfo2` (+ `nvtop` when NVIDIA) · *archives:* `unzip p7zip rsync` · *fileManagers:* `yazi superfile` · *meetings:* `zoom-us` · *usbTooling:* `ventoy-full-qt` · *automation:* `crossmacro` |
+| `apps/utilities.nix` | *monitoring:* `btop iotop hardinfo2` (+ `nvtop` when NVIDIA) · *archives:* `unzip p7zip rsync` · *fileManagers:* `yazi superfile` · *meetings:* `zoom-us` · *phone:* `scrcpy android-tools` · *usbTooling:* `ventoy-full-qt` · *automation:* `crossmacro` |
 | `apps/reverse-engineering.nix` | `ghidra imhex` |
 
 ### 16.2 Packages that come from a `programs.*` / `hardware.*` module

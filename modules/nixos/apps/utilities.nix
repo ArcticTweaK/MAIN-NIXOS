@@ -34,6 +34,26 @@ in
 
     usbTooling = lib.mkEnableOption "bootable-USB creation (ventoy)";
     automation = lib.mkEnableOption "input automation (ydotool, macros, autoclicker)";
+
+    phone = lib.mkEnableOption ''
+      Android phone mirroring and control: scrcpy plus adb (android-tools).
+
+      scrcpy shows the phone's real screen in a window, forwards its audio,
+      and sends the PC's mouse and keyboard back, over USB or Wi-Fi. It needs
+      USB debugging (or Wireless debugging) on the phone, and the phone asks
+      you to approve the PC's key on first connect.
+
+      No `adbusers` group and no udev rules: systemd 258+ ships uaccess rules
+      for ADB and fastboot (measured 2026-12-08: systemd 262's
+      70-uaccess.rules), so the logged-in seat user gets the device and
+      nobody else does. nixpkgs dropped `programs.adb` for the same reason.
+
+      Wi-Fi mode needs no firewall change: the PC connects OUT to the phone.
+
+      USB/Wireless debugging is a real hole in the phone's security while it
+      is on: anything holding an authorised key gets a shell on the phone.
+      Turn debugging off on the phone when you are done
+    '';
   };
 
   config = lib.mkIf cfg.enable {
@@ -69,6 +89,10 @@ in
       # and starts as a native Wayland client. If screen share misbehaves,
       # that variable is the first thing to override, not the portal.
       zoom-us
+    ]
+    ++ lib.optionals cfg.phone [
+      scrcpy
+      android-tools # adb, fastboot
     ]
     ++ lib.optionals cfg.usbTooling [
       ventoy-full-qt
