@@ -17,12 +17,22 @@ in
       Telemetry is off in the user's settings.json (`telemetry.telemetryLevel`),
       which is not managed here.
 
-      `vscode-fhs`, NOT `vscode`: the C# and Unity extensions download their
-      own .NET runtime at first start, a generic Linux binary, and redhat.java
-      does the same with a JDK. The FHS build gives them the libraries they
-      expect (icu, libunwind, krb5, openssl). Plain `vscode` has none of them
-      outside nix-ld's short list (no icu), and .NET refuses to start without
-      ICU. It installs as `code`
+      Plain `vscode`, NOT `vscode-fhs`. The FHS build was used for a few
+      hours on 2026-12-17 and broke two things. It runs VS Code inside a
+      bubblewrap user namespace that maps only uid 1000, so the Nix store
+      shows as owned by `nobody` to everything launched from it (terminal,
+      Source Control, Claude Code). (1) ssh refuses ~/.ssh/config, a
+      home-manager symlink into the store, with "Bad owner or permissions",
+      so `git push` failed. (2) setuid does not work in that namespace, so
+      `sudo`, and with it `manage`, cannot run from VS Code's terminal.
+
+      The FHS build existed for the C# and Unity extensions, which download a
+      generic Linux .NET runtime that needs ICU. Instead, the user's
+      settings.json points them at the system .NET from `dotnet` (dotnet-sdk_10
+      carries the runtime they need) via
+      `dotnetAcquisitionExtension.sharedExistingDotnetPath`, so nothing is
+      downloaded. That needs `dotnet = true` on any host that uses gamedev.
+      It installs as `code`
     '' // { default = true; };
     dotnet = lib.mkEnableOption ".NET SDK";
 
@@ -117,7 +127,7 @@ in
       nixd
     ]
     ++ lib.optionals cfg.editors [
-      vscode-fhs # `code`; see the option for why FHS
+      vscode # `code`; see the option for why not vscode-fhs
       jetbrains.pycharm
     ]
     ++ lib.optionals cfg.dotnet [
