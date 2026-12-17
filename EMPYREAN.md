@@ -504,8 +504,9 @@ modules/nixos/              SYSTEM level — one machine, all users.
     default.nix             flatpak browsers dev media office utilities RE
     flatpak.nix             declarative Flatpak (Sober/Roblox is the reason)
     browsers.nix            Brave, Tor Browser, Ladybird
-    dev.nix                 kitty, claude-code, claude-monitor, gh, devtoolbox, VSCodium,
-                            PyCharm, .NET SDK, ChatGPT + codex
+    dev.nix                 kitty, claude-code, claude-monitor, gh, devtoolbox, nixd, VS Code,
+                            PyCharm, .NET SDK, Unity Hub,
+                            ChatGPT + codex
     media.nix               VLC, OBS, GIMP, Navidrome, Jellyfin, qBittorrent
     office.nix              LibreOffice, Obsidian
     utilities.nix           monitors, archives, file managers, ventoy,
@@ -970,12 +971,15 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `apps.browsers.enable` | browsers.nix | bool | false | **true** |
 | `apps.browsers.brave` | browsers.nix | bool | **true** | — |
 | `apps.browsers.tor` | browsers.nix | bool | **true** | — |
-| `apps.browsers.ladybird` | browsers.nix | bool | false | **true** |
+| `apps.browsers.ladybird` | browsers.nix | bool | false | false (off since 2026-09-17: CVE-2026-58592 in the pinned build) |
 | `apps.dev.enable` | dev.nix | bool | false | **true** |
 | `apps.dev.editors` | dev.nix | bool | **true** | true |
 | `apps.dev.dotnet` | dev.nix | bool | false | **true** |
+| `apps.dev.ai` | dev.nix | bool | false | **true** (2026-09-17) — Pinokio |
+| `apps.dev.chatgpt` | dev.nix | bool | false | **true** (2026-11-27) — ChatGPT desktop + codex |
+| `apps.dev.gamedev` | dev.nix | bool | false | **true** (2026-12-17) — Unity Hub; its editor is VS Code from `editors`. Not Rider: nixpkgs' 2026.2.4 is marked insecure, 2026.3 not packaged (nixpkgs#590447) |
 | `apps.flatpak.enable` | flatpak.nix | bool | false | **true** |
-| `apps.flatpak.apps` | flatpak.nix | listOf str | `[ ]` | **4 IDs** |
+| `apps.flatpak.apps` | flatpak.nix | listOf str | `[ ]` | **5 IDs** (Sober, Vinegar, Flatseal, Warehouse, Plex) |
 | `apps.flatpak.uninstallUnmanaged` | flatpak.nix | bool | false | **true** |
 | `apps.media.enable` | media.nix | bool | false | **true** |
 | `apps.media.creation` | media.nix | bool | **true** | true |
@@ -988,7 +992,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `apps.utilities.archives` | utilities.nix | bool | **true** | — |
 | `apps.utilities.fileManagers` | utilities.nix | bool | **true** | — |
 | ~~`apps.utilities.chat`~~ | utilities.nix | removed 2026-11-30 | — | `mkRemovedOptionModule` → HM `discord.enable` |
-| `apps.utilities.meetings` | utilities.nix | bool | false | **true** |
+| `apps.utilities.meetings` | utilities.nix | bool | false | false (Zoom; was on 2026-08-02 → 2026-12-12 as a dated exception) |
 | `apps.utilities.usbTooling` | utilities.nix | bool | false | **true** |
 | `apps.utilities.phone` | utilities.nix | bool | false | **true** (2026-12-08) — scrcpy + adb for the Pixel 9a. No adb group: systemd 262's uaccess rules cover ADB |
 | `apps.utilities.automation` | utilities.nix | bool | false | **true** |
@@ -1015,7 +1019,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `core.nix.trustedSubstituters` | nix.nix | listOf str | `[ ]` | — |
 | `core.nix.trustedPublicKeys` | nix.nix | listOf str | `[ ]` | — |
 | `core.nix.allowUnfree` | nix.nix | bool | **true** | — |
-| `core.nix.permittedInsecurePackages` | nix.nix | listOf str | `[ ]` | **`[ "ventoy-qt5-1.1.12" ]`** |
+| `core.nix.permittedInsecurePackages` | nix.nix | listOf str | `[ ]` | **`[ "ventoy-qt5-1.1.18" ]`** |
 | `core.nix.gc.enable` | nix.nix | bool | **true** | — |
 | `core.nix.gc.dates` | nix.nix | str | `"weekly"` | — |
 | `core.nix.gc.keepDays` | nix.nix | nullOr int | `7` | **`null`** (age rule off) |
@@ -1227,7 +1231,7 @@ the manifest names.
 | `theme.windowDecoration.library` | nullOr str | `"org.kde.kwin.aurorae.v2"` |
 | `theme.windowDecoration.theme` | nullOr str | `"__aurorae__svg__Sweet-ambar-blue"` |
 | `theme.titlebarButtons.left` / `.right` | nullOr (listOf str) | null |
-| `theme.wallpaper` | nullOr (path or listOf path) | **2 paths, per-screen** |
+| `theme.wallpaper` | nullOr (path or listOf path) | **1 path, every screen** (the black image, since 2026-10-27) |
 | **cursor** | | |
 | `cursor.theme` | nullOr str | `"WhiteSur-cursors"` |
 | `cursor.size` | nullOr ints.positive | `24` |
@@ -2078,7 +2082,7 @@ filesystems**.
 - **`core.boot.tmpfsSize = "50%"`** — 50% of RAM, not a fixed 32G. The nix
   daemon builds in `/tmp`; a fixed size at ~100% of RAM lets one large Electron
   or Chromium build take the whole machine down with it.
-- **`core.nix.permittedInsecurePackages = [ "ventoy-qt5-1.1.12" ]`** — required
+- **`core.nix.permittedInsecurePackages = [ "ventoy-qt5-1.1.18" ]`** — required
   by `ventoy-full-qt`, which ships prebuilt binary blobs (nixpkgs#404663).
   Accepted knowingly: it is only ever run manually to write a bootable USB.
   (`olm-3.2.16` used to be listed and was verified absent from the closure —
@@ -2104,8 +2108,9 @@ filesystems**.
 - **`security.kernel.sysrq = 16`** (sync only), not 0 (I11).
 - **`plasma.theme` sets no `lookAndFeel`** — this desktop runs an assembled mix,
   not one Global Theme (§18.3).
-- **`plasma.wallpaper`** is a two-element list indexed by Plasma **screen
-  number**, verified against `kscreen-doctor -o` (§18.6).
+- **`plasma.wallpaper`** is ONE path (the solid-black image) applied to every
+  screen, since 2026-10-27. The list form, indexed by Plasma **screen number**,
+  is still supported if per-screen images come back (§18.6).
 - **`plasma.input.mice`** names the Logitech **receiver** `046d:c547`, with
   `sensitivity = 0.0` and `accelerationProfile = "none"` (§18.7).
 - **`plasma.screenLocker.autoLock = false`** — this machine is either in use or
@@ -2154,7 +2159,7 @@ something is in the closure.
 | `security/clamav.nix` | `clamav` (+ the `scan` shell alias) |
 | `security/secureboot.nix` | `sbctl` — installed only when Secure Boot is on, because that is when you need it for verification and recovery |
 | `apps/browsers.nix` | `brave tor-browser` · *ladybird:* `ladybird` |
-| `apps/dev.nix` | `kitty claude-code claude-monitor gh devtoolbox` · *chatgpt:* `chatgpt codex` (codex is already inside chatgpt's closure, so it adds 0 bytes) · *editors:* `vscodium jetbrains.pycharm` · *dotnet:* `dotnet-sdk_10` |
+| `apps/dev.nix` | `kitty claude-code claude-monitor gh devtoolbox nixd` (nixd since 2026-12-17: the Nix language server for VS Code's Nix IDE; option completion is wired to this flake in the user's settings.json, and it does NOT format, since this repo is not nixfmt-formatted) · *gamedev:* `unityhub` · *chatgpt:* `chatgpt codex` (codex is already inside chatgpt's closure, so it adds 0 bytes) · *editors:* `vscode-fhs jetbrains.pycharm` (VS Code replaced VSCodium 2026-12-17: Microsoft's Unity, C# Dev Kit and Pylance extensions run only in VS Code) · *dotnet:* `dotnet-sdk_10` |
 | `apps/media.nix` | `vlc` · *creation:* `obs-studio gimp` · *server:* `navidrome jellyfin-desktop` · *torrent:* `qbittorrent` |
 | `apps/office.nix` | `libreoffice obsidian` |
 | `apps/utilities.nix` | *monitoring:* `btop iotop hardinfo2` (+ `nvtop` when NVIDIA) · *archives:* `unzip p7zip rsync` · *fileManagers:* `yazi superfile` · *meetings:* `zoom-us` · *phone:* `scrcpy android-tools` · *usbTooling:* `ventoy-full-qt` · *automation:* `crossmacro` |
@@ -2773,9 +2778,24 @@ services**, runs games and untrusted downloads. The controls that follow target:
 - physical / evil-maid access to a powered-off machine (LUKS, and Secure Boot
   once enrolled).
 
-They deliberately do **not** target a local unprivileged attacker sharing the
-machine, because there isn't one. Several rejected hardening measures in §25 are
-rejected precisely on that basis.
+**Revised 2026-12-12: there IS now a local unprivileged account running code
+nobody here can audit.** Until 2026-11-28 this was a one-user machine and the
+model said "no local attacker, because there isn't one." Since then the
+`sandbox` account (uid 1002, §12.4) runs closed-source and third-party software
+(Sober, `mk-install-both`, which fetches and runs a remote install script).
+Treat whatever runs there as hostile.
+
+What limits it today: no groups and no sudo; a home at mode 700; loopback
+replies from the primary user's sockets dropped (`isolation.blockLoopback`);
+polkit admin prompts that authenticate as `nobody`, never a wheel user
+(`isolation.blockAdminPrompts`); `sudo reset-sandbox` wipes it.
+
+What does NOT limit it: it shares the kernel and the NVIDIA driver with
+`arctic`. A kernel or driver exploit run from inside it owns the whole machine.
+The account protects **files**, not the machine. The §25 rejections that cite
+"no local attacker" (`debugfs=off`, `nosmt`, `perf_event_paranoid=3`) were
+decided before this account existed and have **not** been re-weighed against
+it.
 
 ### 20.2 Kernel hardening — `security/kernel.nix`
 
@@ -3275,7 +3295,7 @@ restore, which is why declaring it would be more complexity than value.
 | Hand-installed KDE themes | §18.4 | `Ant-Dark`, `Sweet-Mars`, `Sweet-cursors`, `AndromedaLauncher`, `KdeControlStation` — in `~/.local/share`, deleted by a reinstall |
 | `~/.local/share/plasma-manager/` state | plasma-manager | regenerated on activation |
 | Cellar 1.1.0 (multi-instance Roblox manager) | nothing; your own `nix profile` install of a local flake in `~/Documents/Roblox Cellar Hub` | kept imperative on purpose: a local flake input would put a home path into the repo. Reinstall with `nix profile install <path>` |
-| VSCodium Five Server (127.0.0.1:5500) | nothing; an editor extension | a habit, not config. It serves the open folder to every local account the nft rule (§11.2) does not cover. Stop it when you are done |
+| Editor live server on 127.0.0.1:5500 (Five Server in VSCodium; Live Server in VS Code since 2026-12-17) | nothing; an editor extension | a habit, not config. It serves the open folder to every local account the nft rule (§11.2) does not cover. Stop it when you are done |
 
 **If you want any of §22.3 to survive a wipe, it has to move into the repo** —
 the scripts into a `pkgs/` derivation or `home.file`, the themes into `pkgs/` as
@@ -4050,7 +4070,7 @@ a useful proxy for where the complexity is.
 | 30 | `modules/home/shell/tmux.nix` | tmux |
 | 30 | `hosts/arctic/hardware.nix` | generated hardware facts |
 | 29 | `modules/nixos/core/locale.nix` | timezone, locale, timesyncd |
-| 28 | `modules/nixos/apps/dev.nix` | kitty, claude-code, VSCodium, PyCharm |
+| 28 | `modules/nixos/apps/dev.nix` | kitty, claude-code, VS Code, PyCharm |
 | 27 | `modules/nixos/security/gpg.nix` | gpg-agent |
 | 24 | `modules/home/packages.nix` | user-scoped packages |
 | 20 | `modules/nixos/virt/libvirt.nix` | libvirtd + virt-manager |

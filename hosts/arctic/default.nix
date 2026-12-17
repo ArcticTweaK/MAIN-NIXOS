@@ -616,6 +616,12 @@
         # prebuilt .deb from OpenAI rather than a source build — if it ever
         # fails to fetch, bump flake.lock rather than looking here.
         chatgpt = true;
+
+        # Unity Hub for C# game dev. Added 2026-12-17. Asked for as "Visual
+        # Studio and Unity"; VS Code (from `editors`, which replaced VSCodium
+        # the same day) stands in for Visual Studio, which is Windows only.
+        # Rider waits on a non-insecure nixpkgs build.
+        gamedev = true;
       };
       media = {
         enable = true;
@@ -630,11 +636,13 @@
         automation = true;
         phone = true; # scrcpy for the Pixel 9a (GrapheneOS), added 2026-12-08
 
-        # Zoom. Turned on 2026-08-02 for a meeting later that week. This is a
-        # dated exception, not a standing part of the desktop — zoom-us is
-        # unfree and proprietary, and the module keeps it off by default for
-        # exactly that reason. Set back to false once the meeting has passed.
-        meetings = true;
+        # Zoom. OFF again since 2026-12-12. It was on from 2026-08-02 for one
+        # meeting that week, as a dated exception, and stayed on for four
+        # months after. zoom-us is unfree and proprietary, and the module keeps
+        # it off by default for exactly that reason. For the next meeting, set
+        # true and date it, or join from the browser (zoom.us works in Brave
+        # with no install).
+        meetings = false;
       };
       reverseEngineering.enable = true;
     };

@@ -7,7 +7,23 @@ in
   options.arctic.apps.dev = {
     enable = lib.mkEnableOption "development applications";
 
-    editors = lib.mkEnableOption "GUI editors and IDEs" // { default = true; };
+    editors = lib.mkEnableOption ''
+      GUI editors and IDEs: VS Code and PyCharm.
+
+      VS Code is the one editor since 2026-12-17. It replaced VSCodium, which
+      cannot run Microsoft's Unity, C# Dev Kit or Pylance extensions (licensed
+      for VS Code only, and absent from Open VSX). Every extension VSCodium had
+      is also on Microsoft's marketplace, so nothing was lost by dropping it.
+      Telemetry is off in the user's settings.json (`telemetry.telemetryLevel`),
+      which is not managed here.
+
+      `vscode-fhs`, NOT `vscode`: the C# and Unity extensions download their
+      own .NET runtime at first start, a generic Linux binary, and redhat.java
+      does the same with a JDK. The FHS build gives them the libraries they
+      expect (icu, libunwind, krb5, openssl). Plain `vscode` has none of them
+      outside nix-ld's short list (no icu), and .NET refuses to start without
+      ICU. It installs as `code`
+    '' // { default = true; };
     dotnet = lib.mkEnableOption ".NET SDK";
 
     ai = lib.mkEnableOption ''
@@ -20,6 +36,32 @@ in
       installs is declared here, reproducible, or reviewed by this config —
       the store path only pins the launcher. Treat everything it pulls in the
       way you would treat `curl | sh`, and turn this on per host that wants it
+    '';
+
+    gamedev = lib.mkEnableOption ''
+      Unity game development: Unity Hub. Its C# editor is VS Code, from
+      `editors`.
+
+      Visual Studio itself does not exist for Linux (Windows only, and Visual
+      Studio for Mac was retired in 2024). The two real options here were
+      JetBrains Rider and Microsoft's VS Code, and Unity supports both.
+
+      VS Code, because Rider was not shippable on 2026-12-17: nixpkgs' rider
+      is 2026.2.4, marked insecure (CVE-2026-111497, in its bundled .NET
+      runtime, and CVE-2026-114938). The fixed 2026.3 depends on libsoup 2.4 and
+      webkitgtk 4.0, both removed from nixpkgs (nixpkgs#590447, still open).
+      Same rule as Ladybird: no insecure-package exception for an editor when
+      a clean one exists. Revisit Rider once nixpkgs carries a 2026.3 build.
+
+      Extensions are installed from inside VS Code: search "Unity" (publisher
+      Microsoft), which pulls in C# Dev Kit and C#.
+
+      Unity Hub is the launcher only. The Editor itself (several GiB per
+      version) is downloaded by the Hub into ~/Unity/Hub/Editor, outside this
+      config. UNFREE. Measured 2026-12-17 on arctic: the system
+      closure went 37.0 -> 39.3 GiB (VS Code 932 MiB, the clang toolchain the
+      Hub's FHS env carries 882 MiB, Unity Hub 504 MiB). The Editor comes on
+      top of that, in $HOME
     '';
 
     chatgpt = lib.mkEnableOption ''
@@ -67,9 +109,15 @@ in
       claude-monitor
       gh # was an imperative `nix profile` install until 2026-12-03
       devtoolbox
+      # Nix language server for the editor's Nix IDE extension. Without it,
+      # .nix files got colours only: no errors, completion or go-to-definition.
+      # Added 2026-12-17. Its NixOS/home-manager option completion is pointed
+      # at this flake in the user's VS Code settings.json. NOT used to format:
+      # this repo is not nixfmt-formatted, so format-on-save is off for nix.
+      nixd
     ]
     ++ lib.optionals cfg.editors [
-      vscodium
+      vscode-fhs # `code`; see the option for why FHS
       jetbrains.pycharm
     ]
     ++ lib.optionals cfg.dotnet [
@@ -77,6 +125,9 @@ in
     ]
     ++ lib.optionals cfg.ai [
       pinokio
+    ]
+    ++ lib.optionals cfg.gamedev [
+      unityhub
     ]
     ++ lib.optionals cfg.chatgpt [
       chatgpt
