@@ -592,16 +592,18 @@
       browsers = {
         enable = true;
 
-        # OFF since 2026-09-17. The 0-unstable-2026-06-05 build nixpkgs now
-        # pins carries CVE-2026-58592, and nothing here is worth granting a
-        # browser an insecure-package exception for: Ladybird was on for the
-        # novelty of a third rendering engine, brave is the browser actually
-        # used, and a CVE in an engine whose entire job is parsing hostile
-        # input from the network is the one place not to make an exception.
+        # ON again since 2026-12-23. It was off 2026-09-17 -> 2026-12-23:
+        # the 0-unstable-2026-06-05 build carried CVE-2026-58592, and a CVE in
+        # an engine whose whole job is parsing hostile input from the network
+        # is the one place not to grant an insecure-package exception. The
+        # pin has since moved to 0-unstable-2026-11-01, with no
+        # knownVulnerabilities in nixpkgs (checked 2026-12-23), so no
+        # exception is needed. Brave stays the main browser; Ladybird is a
+        # pre-release independent engine, here to try out.
         #
-        # Turn back on once nixpkgs carries a build past the fix — the pin is
-        # the date in the version string, so check that it has moved.
-        ladybird = false;
+        # If a flake.lock bump ever fails with "insecure", that is nixpkgs
+        # flagging a new CVE: set this back to false rather than permitting it.
+        ladybird = true;
       };
       dev = {
         enable = true;

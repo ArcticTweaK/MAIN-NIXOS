@@ -255,6 +255,10 @@ in
       # start limit stopped it. Masking a unit that does not exist (no
       # Plasma) is harmless.
       systemd.services."drkonqi-coredump-processor@".enable = false;
+      # Same hook, user side: at every login it replays past crashes from the
+      # journal looking for cores. Measured 2026-12-23: it found none, ran into
+      # its own 30 min RuntimeMaxSec (900 MB peak) and left a failed user unit.
+      systemd.user.services.drkonqi-coredump-pickup.enable = false;
       # systemd ships sysctl.d/50-coredump.conf with fs.suid_dumpable = 2.
       # NixOS's own 60-nixos.conf sorts later and keeps it at 0 (set above
       # when hardenSysctl), so setuid and file-capability programs (sudo,

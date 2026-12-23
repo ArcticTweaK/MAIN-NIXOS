@@ -971,7 +971,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `apps.browsers.enable` | browsers.nix | bool | false | **true** |
 | `apps.browsers.brave` | browsers.nix | bool | **true** | — |
 | `apps.browsers.tor` | browsers.nix | bool | **true** | — |
-| `apps.browsers.ladybird` | browsers.nix | bool | false | false (off since 2026-09-17: CVE-2026-58592 in the pinned build) |
+| `apps.browsers.ladybird` | browsers.nix | bool | false | **true** (back on 2026-12-23: the pin moved to 0-unstable-2026-11-01, no known CVEs; it was off 2026-09-17 → 2026-12-23 for CVE-2026-58592) |
 | `apps.dev.enable` | dev.nix | bool | false | **true** |
 | `apps.dev.editors` | dev.nix | bool | **true** | true |
 | `apps.dev.dotnet` | dev.nix | bool | false | **true** |
@@ -1945,7 +1945,7 @@ option in another. Several of these couplings fail *silently*.
 | `arctic.virt.libvirt.enable` | opens UDP 53/67 and TCP 53 on `virbr0` in the host firewall | `virt/libvirt.nix` |
 | `arctic.apps.flatpak.enable` + `arctic.gpu.nvidia.enable` | `flatpak-nvidia-gl.service` keeps exactly one `org.freedesktop.Platform.GL.nvidia-<driver>` Flatpak extension, matching the built driver; without it every Flatpak (Sober) loses the GPU after a driver bump. Since 2026-12-03 it also removes the pins of old GL.nvidia versions: `flatpak install` pins a runtime and `uninstall` leaves the pin, so a stale `nvidia-620-73-04` pin was left after the 595 downgrade | `apps/flatpak.nix` |
 | `arctic.security.kernel.initOnFree` | adds `init_on_free=1` to `boot.kernelParams` | `security/kernel.nix` |
-| `arctic.security.kernel.crashBacktraces` | turns systemd-coredump on with `Storage=none`, `ProcessSizeMax=4G`, and masks Plasma's `drkonqi-coredump-processor@` (no core means no crash dialog, and it crash-looped); off means `kernel.core_pattern = core` | `security/kernel.nix` |
+| `arctic.security.kernel.crashBacktraces` | turns systemd-coredump on with `Storage=none`, `ProcessSizeMax=4G`, and masks Plasma's `drkonqi-coredump-processor@` and `drkonqi-coredump-pickup` (no core means no crash dialog, and it crash-looped); off means `kernel.core_pattern = core` | `security/kernel.nix` |
 | `arctic.core.boot.kernelPackage` | selects which NVIDIA driver build exists (`boot.kernelPackages.nvidiaPackages.<branch>`, or `mkDriver` of the pin) | `desktop/gpu.nix` |
 | `arctic.network.firewall.backend = "nftables"` | blacklists `ip_tables`; podman's netavark and libvirt reconfigure themselves | NixOS upstream |
 | `arctic.apps.flatpak.uninstallUnmanaged` | also sets `uninstallUnused` (prunes runtimes) | `apps/flatpak.nix` |
@@ -2827,6 +2827,9 @@ is masked (`drkonqi-coredump-processor@`). On the first day, one test crash put
 it in a loop: its launcher aborted for lack of a display, each abort was a new
 crash, and it ran 196 times in about a minute before systemd's start limit
 stopped it.
+Its login-time twin, the user unit `drkonqi-coredump-pickup`, is masked too: it
+replayed old crashes from the journal for 30 minutes at each login, then failed
+(measured 2026-12-23).
 
 What stays protected: the hard core limit of 0 for login sessions (sudo.nix).
 This doc used to say systemd-coredump ignores that limit. Wrong: it receives the
@@ -3738,16 +3741,17 @@ bootable first.
 writes it — `arctic.core.users.primary.hashedPasswordFile` is set from
 `security/secrets.nix`, not from `core/users.nix` (§14.3).
 
-**Switch User (or login) gives a black screen about one time in three.** KWin
-6.8.3 crashes if the mouse moves during its first second. libinput delivers a
-pointer-motion event inside `InputRedirection::setupInputBackends()`, and
-`syncTabletWithMouse()` runs on a half-built object (`this=0x0`, SIGSEGV).
-Captured three times on 2026-12-01 by `security.kernel.crashBacktraces`,
-identical stacks. It is upstream KDE bug 528890 (plus about nine
-duplicates), a 6.8.3 regression, unfixed as of 2026-12-02. It is not NVIDIA
-and not HDR. **Workaround: do not touch the mouse for ~2 s after clicking
-Switch User or submitting a login.** If it does go black, Ctrl+Alt+F1/F2
-gets you back. The real fix is a nixpkgs bump that carries a fixed KWin.
+**Switch User (or login) gives a black screen about one time in three (KWin
+6.8.3 only).** Fixed in KWin 6.8.4 (KDE bug 528824), which this host has run
+since the 2026-12-13 update, with no KWin crash logged since (checked
+2026-12-23). Kept for rollbacks to 6.8.3, which crashes if the mouse moves
+during its first second: libinput delivers a pointer-motion event inside
+`InputRedirection::setupInputBackends()`, and `syncTabletWithMouse()` runs on a
+half-built object (`this=0x0`, SIGSEGV). Captured three times on 2026-12-01 by
+`security.kernel.crashBacktraces`, identical stacks (first matched to bug
+528890, since closed as a duplicate of 528824). Not NVIDIA, not HDR.
+**Workaround on 6.8.3: do not touch the mouse for ~2 s after clicking Switch
+User or submitting a login.** If it does go black, Ctrl+Alt+F1/F2 gets you back.
 
 **KRunner, Spectacle and the Baloo runner all abort with "no Qt platform plugin
 could be initialized".** You logged in AGAIN as a user who already had a
