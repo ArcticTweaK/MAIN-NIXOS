@@ -21,7 +21,9 @@ Last full audit of this document against the source: **2026-08-02**, at commit
 full check of the LIVE MACHINE against the config. It corrected §01, §06.2,
 §11.2, §11.4, §12.19, §17.1–§17.3, §26, §28 and Appendix B. That was a machine
 check, not a line-by-line re-audit of this document; sections not listed have
-not been re-audited since 2026-08-02.
+not been re-audited since 2026-08-02. **2026-12-24**: added Empyrean NixOS
+Control and the backups (§05, §11.1, §11.4, §12.18, §12.19, §16.1, §17, §20.3,
+§21, §22.1, §24.1, §25.4).
 
 ---
 
@@ -211,6 +213,8 @@ machine:
 
 entrypoint:     sudo nixos-rebuild switch --flake ~/nixos-config#arctic
 alias:          manage    →  bash ~/nixos-config/nix-manage.sh
+control center: Empyrean NixOS Control (pkgs/empyrean-nixos-control), §12.18
+backups:        restic → Proton Drive, daily, off until `empyrean-backup setup`
 check:          nix flake check          # builds system.build.toplevel
 manifest:       hosts/arctic/default.nix # the ONLY file you normally edit
 ```
@@ -501,7 +505,8 @@ modules/nixos/              SYSTEM level — one machine, all users.
     containers.nix          rootless podman + dockerCompat + autoprune
     libvirt.nix             libvirtd + virt-manager
   apps/
-    default.nix             flatpak browsers dev media office utilities RE
+    default.nix             control flatpak browsers dev media office utilities RE
+    control.nix             Empyrean NixOS Control: app, engine unit, polkit rule
     flatpak.nix             declarative Flatpak (Sober/Roblox is the reason)
     browsers.nix            Brave, Tor Browser, Ladybird
     dev.nix                 kitty, claude-code, claude-monitor, gh, devtoolbox, nixd, VS Code,
@@ -513,7 +518,10 @@ modules/nixos/              SYSTEM level — one machine, all users.
                             ydotool/crossmacro
     reverse-engineering.nix Ghidra, ImHex
   disk/
-    default.nix             disko impermanence
+    default.nix             backup disko health impermanence
+    backup.nix              restic + Proton Drive: options, units, daily timer
+    backup.sh               the `empyrean-backup` tool itself
+    health.nix              monthly btrfs scrub + smartd
     disko.nix               the arctic.disk.useDisko flip
     impermanence.nix        ephemeral root, staged off, with the persist list
 
@@ -546,6 +554,8 @@ pkgs/
   sweet-ambar-blue/         Vendored KDE theme: Plasma style + Aurorae
                             decoration + colour scheme. §18
   simpletux-splash/         Vendored Plasma 6 splash screen. §18
+  empyrean-nixos-control/   The control center: Python engine, QML window, root
+                            helper, tests. Its own README.md. §12.18
 
 assets/wallpapers/          FULL-2560x1440-BLACK-WALLPAPER.jpg  (ALL screens)
                             The only wallpaper in the repo. The three unused
@@ -968,6 +978,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 
 | Option | File | Type | Default | arctic |
 |---|---|---|---|---|
+| `apps.control.enable` | control.nix | bool | false | **true** (2026-12-24) — Empyrean NixOS Control |
 | `apps.browsers.enable` | browsers.nix | bool | false | **true** |
 | `apps.browsers.brave` | browsers.nix | bool | **true** | — |
 | `apps.browsers.tor` | browsers.nix | bool | **true** | — |
@@ -1078,6 +1089,13 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | Option | File | Type | Default | arctic |
 |---|---|---|---|---|
 | `disk.useDisko` | disko.nix | bool | false | **true** |
+| `disk.backup.enable` | backup.nix | bool | false | **true** (2026-12-24) — inert until `empyrean-backup setup` was run once |
+| `disk.backup.paths` | backup.nix | listOf str | `[ ]` | **17 entries**, relative to the home folder; no recordings |
+| `disk.backup.exclude` | backup.nix | listOf str | `[ ]` | **caches, Unity `Library`, `Sober.rep`, Unity Hub** |
+| `disk.backup.canary` | backup.nix | str | none, required | **`Documents/MAIN-PASSWORD-DATABASE.kdbx`** — the file the restore test compares |
+| `disk.backup.remoteFolder` | backup.nix | str | `"Empyrean Backup/<host>"` | — |
+| `disk.backup.startAt` | backup.nix | str | `"daily"` | — |
+| `disk.backup.keep.daily` / `.weekly` / `.monthly` | backup.nix | positive int | 7 / 5 / 12 | — |
 | `disk.impermanence.enable` | impermanence.nix | bool | false | false (staged) |
 | `disk.impermanence.root` | impermanence.nix | str | `"/persist"` | — |
 | `disk.impermanence.wipeHome` | impermanence.nix | bool | false | false |
@@ -1735,6 +1753,26 @@ outside the flake. The Roblox play VM
 
 ### 12.18 `arctic.apps` — `apps/`
 
+**`apps.control` — Empyrean NixOS Control** (2026-12-24). The desktop successor
+to `nix-manage.sh`: live stats and 90 days of history, health checks, build /
+review / apply, generations, the `arctic.*` on/off switches, storage, backups,
+security, sandbox and gaming pages, and pages of your own. Design, safety rules
+and how to add a page: `pkgs/empyrean-nixos-control/README.md`.
+
+What the module installs, and why it is split that way:
+
+- The **app** goes to the primary user only. The sandbox account does not get it.
+- The **engine** is a user service (no Qt, 37 MB, 0.14% of a core when idle).
+  `restartIfChanged = false`, because a switch started from the app would
+  otherwise kill the app's own engine halfway. A new version loads at the next
+  login, or with `systemctl --user restart empyrean-control-engine`.
+- The **polkit rule** goes system-wide, because polkit reads only that path.
+  It covers one root helper with fixed verbs (§20.3).
+
+It edits this repository in two places only: `flake.lock` (update, undo) and
+single `true`/`false` words in the host file. A changed switch is evaluated
+against the whole config first and undone if that fails.
+
 Flatpak apps on this host:
 
 ```
@@ -1771,6 +1809,32 @@ taking authority removed nothing.
 ### 12.19 `arctic.disk` — `disk/`
 
 See §19 for disko and impermanence.
+
+**`disk.backup`** (`backup.nix` + `backup.sh`, added 2026-12-24). Until then every
+personal file existed on one SSD. restic makes an encrypted snapshot in
+`~/.local/share/empyrean-backup/repo`; Proton's official `proton-drive` tool then
+uploads the new repository files. Runs as the user, because the Proton login
+lives in that user's keyring.
+
+| Command | Does |
+|---|---|
+| `empyrean-backup setup` | once, by hand: Proton login, then the password **to write on paper**. On a new disk it finds the existing backup and brings it back |
+| `empyrean-backup run` | snapshot, trim, upload. What the daily timer runs |
+| `empyrean-backup test` | downloads everything, checks every byte, restores the canary and compares it |
+| `empyrean-backup restore FOLDER [PATH]` | files from the newest snapshot, always into a new folder |
+| `empyrean-backup status` / `snapshots` / `check` | what it looks like now |
+
+- Upload order is config, keys, data, index, snapshots, so an upload that dies
+  halfway leaves a copy that still opens.
+- An upload is refused when Proton Drive holds a **different** backup in the same
+  folder, and nothing is done when Proton Drive could not be read.
+- Old snapshots are trimmed on this disk only. The Proton copy never shrinks.
+- Lost-disk drill, 2026-12-24, with a local folder in place of Proton Drive:
+  passed, files byte-identical. A run over the real files measured 21,305 files,
+  2.63 GiB, 9 s; a repeat takes 2 s. **The real Proton upload was not tested that
+  day**, because it needs the user's login.
+- Not backed up: recordings and montages in `~/media` (168 GB), Steam,
+  `~/.var/app`, and everything outside the home folder (§22.1).
 
 `disk.health` (`health.nix`, added 2026-12-02) is the maintenance half: a
 monthly `btrfs scrub` of `/` (one filesystem, so one entry, whichever subvolume
@@ -2157,6 +2221,8 @@ something is in the closure.
 | `network/tools.nix` | `curl dig dog mtr iproute2 iperf3 cli-tips` · `nethogs iftop` · `wireguard-tools proxychains-ng httpie` · *capture:* `tcpdump tshark` · *scanning:* `nmap zenmap netcat-openbsd dnsx` |
 | `security/tools.nix` | *crypto:* `age gnupg pinentry-qt sops keepassxc` · *proton:* `proton-vpn protonmail-desktop proton-pass proton-authenticator` · *opsec:* `exiftool mat2` · *audit:* `lynis aide` · *offensive:* `burpsuite` |
 | `security/clamav.nix` | `clamav` (+ the `scan` shell alias) |
+| `apps/control.nix` | **`empyrean-nixos-control`** (local; primary user only) + its polkit rule (system) |
+| `disk/backup.nix` | `empyrean-backup proton-drive-cli` (primary user only; restic is inside the tool) |
 | `security/secureboot.nix` | `sbctl` — installed only when Secure Boot is on, because that is when you need it for verification and recovery |
 | `apps/browsers.nix` | `brave tor-browser` · *ladybird:* `ladybird` |
 | `apps/dev.nix` | `kitty claude-code claude-monitor gh devtoolbox nixd` (nixd since 2026-12-17: the Nix language server for VS Code's Nix IDE; option completion is wired to this flake in the user's settings.json, and it does NOT format, since this repo is not nixfmt-formatted) · *gamedev:* `unityhub` · *chatgpt:* `chatgpt codex` (codex is already inside chatgpt's closure, so it adds 0 bytes) · *editors:* `vscode jetbrains.pycharm` (VS Code replaced VSCodium 2026-12-17: Microsoft's Unity, C# Dev Kit and Pylance extensions run only in VS Code. Plain `vscode`, not `vscode-fhs`: the FHS build's bubblewrap namespace broke ssh (`git push`) and sudo (`manage`) from its terminal; the C# extensions use the system .NET instead) · *dotnet:* `dotnet-sdk_10` |
@@ -2230,6 +2296,7 @@ section to consult when reasoning about behaviour rather than configuration.
 | `gamemoded` | `gaming/performance.nix` | |
 | `gpg-agent` | `security/gpg.nix` | user unit, SSH support on |
 | `smartd` | `disk/health.nix` | since 2026-12-02; journal + `wall` |
+| `empyrean-control-engine` | `apps/control.nix` | user unit, primary user only; since 2026-12-24 |
 | `upower`, `power-profiles-daemon`, `udisks2`, `accounts-daemon` | plasma6 | pulled in by the desktop |
 
 **Deliberately not running:** `sshd`, `clamd` (the resident ClamAV daemon —
@@ -2245,6 +2312,7 @@ section to consult when reasoning about behaviour rather than configuration.
 |---|---|---|
 | `nix-gc` | weekly (Mon 00:00); keeps the **3 newest** system generations (`nix-env --delete-generations +3` as ExecStartPre), `nix.gc.options = ""` | `core/nix.nix` (`gc.keepGenerations`) |
 | `btrfs-scrub@-` | monthly, `Persistent` | `disk/health.nix` (since 2026-12-02) |
+| `empyrean-backup` (user) | daily, `Persistent`, up to 10 min random delay; skipped until setup | `disk/backup.nix` (since 2026-12-24) |
 | `clamav-scheduled-scan` | `Sun 03:00`, `Persistent`, `RandomizedDelaySec=30m` | `security/clamav.nix` |
 | `clamav-freshclam` | 12× daily | `security/clamav.nix` |
 | flatpak auto-update | weekly | `apps/flatpak.nix` |
@@ -2263,6 +2331,7 @@ deduplication happens as paths are added.
 | `5353/udp` | resolved MulticastDNS | resolved binds it, but the firewall does **not** open it — outbound mDNS queries and LocalSend's own UDP 53317 discovery work; unsolicited inbound mDNS is dropped |
 | `/run/podman/podman.sock` | Docker-compatible unix socket | local, `dockerCompat` |
 | `/run/libvirt/*` | libvirt sockets | local, `libvirtd` group |
+| `$XDG_RUNTIME_DIR/empyrean-control/engine.sock` | Empyrean NixOS Control's engine, a unix socket | the primary user only (mode 0600 in a 0700 folder) |
 
 **Nothing else listens system-wide.** There is no sshd; there is nothing to
 jail, which is why fail2ban is absent (§25).
@@ -2299,6 +2368,9 @@ connections get no replies from sockets owned by uid 1000–29999.
 | `/var/lib/containers/`, `/var/lib/libvirt/` | podman, libvirt | images, volumes, VM disks |
 | `~/.config/*rc` | plasma-manager **and** System Settings | both write here; §18 |
 | `~/.local/share/plasma-manager/scripts/` | plasma-manager | the one-shot theme-apply script and its hash guard |
+| `~/.local/share/empyrean-control/` | the engine | history database, the waiting build's GC root, the lock file from before an update |
+| `~/.config/empyrean-control/` | the window | preferences, and `plugins/` for your own pages |
+| `~/.local/share/empyrean-backup/` | `empyrean-backup` | the local restic repository, its password (0600) and `status.json` |
 | `*.hm-bak` | home-manager | what `backupFileExtension` renames a conflicting dotfile to |
 | `/tmp` | tmpfs, 50% of RAM | where the nix daemon builds |
 | `/persist` | disko subvolume | mounted today; only *used* once impermanence is on |
@@ -2915,6 +2987,14 @@ an unrotated, unbounded `/var/log/sudo-io/`, including the output of anything yo
 `sudo cat /run/secrets/*`. That would turn the audit trail into the single
 richest secret store on the box.
 
+**The second way to root, since 2026-12-24:** the polkit action
+`org.empyrean.control.helper`. It starts one script from the Nix store as root,
+with `auth_admin` (the password every time, never remembered) and only from the
+active local session. The script accepts fixed verbs: activate a system built for
+this host, go to a generation, start `nix-gc` or the scrub, clear failed markers,
+emergency clean. It takes no command and no shell. Source:
+`pkgs/empyrean-nixos-control/data/helper.py`.
+
 Also deliberately absent: `requiretty` (breaks sudo from systemd units, scripts
 and pipes) and `timestamp_timeout=5` (already sudo's compiled-in default, so a
 no-op).
@@ -3251,9 +3331,10 @@ upstream fixes the thing.
 (`<name> = pkgs.callPackage ./<name> { };`) to `pkgs/default.nix`, `git add`,
 rebuild.
 
-The two current packages are documented in §18.4. Both are
-`stdenvNoCC.mkDerivation` with `dontUnpack = true` — a KDE theme is just a file
-tree, so there is nothing to build.
+Three packages today. The two themes are documented in §18.4; both are
+`stdenvNoCC.mkDerivation` with `dontUnpack = true`, because a KDE theme is just a
+file tree. The third, `empyrean-nixos-control`, is an application written for this
+computer, with tests that run in its build. It has its own README.md.
 
 ---
 
@@ -3265,6 +3346,12 @@ oversight — each is either genuinely un-declarable, or is a login rather than 
 restore, which is why declaring it would be more complexity than value.
 
 ### 22.1 Must be backed up before a wipe
+
+Since 2026-12-24 `disk.backup` covers the home-folder age key, `~/.ssh`, `~/.gnupg`
+and the personal files (§12.19), once `empyrean-backup setup` was run. It does
+**not** cover the rest of this table: everything outside the home folder,
+`~/.var/app` and Steam. Before a wipe, run `empyrean-backup run` and
+`empyrean-backup test`, and have the paper password in your hand.
 
 | Item | Where | Consequence if lost |
 |---|---|---|
@@ -3376,20 +3463,20 @@ apps.media.streaming = true;
 ### 23.3 Add a whole new module
 
 ```nix
-# modules/nixos/apps/backup.nix
+# modules/nixos/apps/example.nix
 { config, lib, pkgs, ... }:
 
 let
-  cfg = config.arctic.apps.backup;
+  cfg = config.arctic.apps.example;
 in
 {
-  options.arctic.apps.backup = {
-    enable = lib.mkEnableOption "declarative backups";
+  options.arctic.apps.example = {
+    enable = lib.mkEnableOption "the example";
 
     destination = lib.mkOption {
       type = lib.types.str;
       description = ''
-        restic repository URL.
+        Where it writes.
 
         Explain WHY someone would change this, not what it is.
       '';
@@ -3397,12 +3484,12 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ pkgs.restic ];
+    environment.systemPackages = [ pkgs.hello ];
   };
 }
 ```
 
-Then add `./backup.nix` to `modules/nixos/apps/default.nix`, and `git add` it.
+Then add `./example.nix` to `modules/nixos/apps/default.nix`, and `git add` it.
 **Neither step is optional** — nothing globs, and flakes do not see untracked
 files.
 
@@ -3473,6 +3560,11 @@ on anything risky: three rebuilds is all it takes to push the last known-good
 generation off the end.
 
 ### 24.1 `nix-manage.sh` (alias: `manage`)
+
+Since 2026-12-24 Empyrean NixOS Control (§12.18) does all of this from the
+desktop. The script stays, because it also works from a console when the desktop
+does not start. The app registers new files with `git add --intent-to-add`
+instead of staging everything, so what you staged yourself stays as it was.
 
 An interactive TUI over the same operations. It **stages git changes
 automatically** before every build, which is exactly the footgun it exists to
@@ -3616,6 +3708,8 @@ section for anyone — human or AI — proposing a change, because almost every
 | `impermanence.wipeHome` | `/home` is its own subvolume; wiping `/` alone already proves completeness without risking a 119 GB library and a decade of app state |
 | flatpak `update.onActivation` | Would make every rebuild block on network I/O against Flathub and fail when Flathub is down |
 | `Splash.qmlc` vendored | A compiled QML cache tied to one Qt version. Plasma regenerates it; a stale one is worse than none |
+| restic over rclone's Proton Drive backend | rclone still marks that backend experimental (checked 2026-12-23), and 1.75.0 cut restic packs short while reporting success (rclone issue 9722). Proton's own tool uploads finished files instead |
+| `auth_admin_keep` for the control center's polkit rule | It would let anything running as you reuse a fresh password for a few minutes |
 | a nixpkgs `modifications` overlay | Nothing upstream currently needs patching, and an empty overlay is a feature |
 
 ---
@@ -3835,7 +3929,6 @@ comment (§00.2).
 | `hosts/arctic/default.nix`, the `disk.useDisko` comment | "false = today's ext4 machine (`./filesystems.nix`)" | the option is now `true` and that file is gone |
 | `modules/nixos/disk/disko.nix`, option description | describes `false` as "today's hand-partitioned ext4 machine" | same — the machine is on the disko layout now |
 | `modules/home/desktop/plasma.nix`, `iconTheme` description | "Papirus comes from `papirus-icon-theme` in `modules/nixos/apps/utilities.nix`" | it moved to `modules/nixos/desktop/themes.nix` |
-| `pkgs/default.nix` header | "Empty for now, but wired up" | it has two packages |
 | `modules/nixos/desktop/themes.nix` + `pkgs/sweet-ambar-blue/default.nix` headers | cross-reference "EMPYREAN.md §10" / "§13" | this document has been renumbered; theming is now **§18** |
 | `modules/nixos/network/base.nix`, `wifiMacAddress` | describes an active policy | inert on this host while `security.kernel.disableWifi = true` blacklists `iwlwifi` (the manifest notes this; the module does not) |
 | `modules/nixos/desktop/audio.nix`, `lowLatency` | claims it pins the quantum to 32 samples @ 48 kHz (~0.67 ms) | **it has never done so.** It writes `context.properties` as nested JSON (`{"default":{"clock":{"quantum":32}}}`) where PipeWire reads a flat dict keyed on the literal string `"default.clock.quantum"`, so the clamp is silently ignored. Measured 2026-10-05 on the running system: `pw-metadata -n settings` reports `clock.quantum 1024`, `min-quantum 32`, `max-quantum 2048` — PipeWire's own defaults. nixpkgs' own example for this option quotes the dotted keys flat for exactly this reason. **Fixing it is a real behaviour change to game/voice audio, not a cleanup**, which is why it is recorded here rather than quietly corrected: the 32-sample quantum would take effect for the first time, and it is also the clamp that would then fight A2DP (see the comment block in `desktop/bluetooth.nix`) |
@@ -4021,8 +4114,10 @@ a useful proxy for where the complexity is.
 | Lines | File | Role |
 |---|---|---|
 | 983 | `modules/home/desktop/plasma.nix` | the entire `arctic.plasma.*` API over plasma-manager |
-| 479 | `hosts/arctic/default.nix` | **the manifest** |
+| 883 | `hosts/arctic/default.nix` | **the manifest** |
 | 261 | `modules/nixos/security/kernel.nix` | sysctl / kernelParams / blacklists / radios |
+| 162 | `modules/nixos/disk/backup.nix` | restic + Proton Drive: options, units (added 2026-12-24; the tool is `backup.sh`) |
+| 159 | `pkgs/empyrean-nixos-control/default.nix` | packages the control center, its root helper and polkit rule |
 | 155 | `modules/nixos/disk/impermanence.nix` | ephemeral root + the persist list |
 | 152 | `modules/home/terminal/kitty.nix` | Tokyo Night kitty config |
 | 140 | `modules/nixos/network/dns.nix` | resolved, DoT, DNSSEC, provider table |
@@ -4044,6 +4139,7 @@ a useful proxy for where the complexity is.
 | 68 | `modules/nixos/gaming/peripherals.nix` | Wooting, Logitech, Pico |
 | 67 | `modules/nixos/gaming/performance.nix` | gamescope, gamemode, nofile |
 | 66 | `modules/home/shell/fish.nix` | fish, aliases, sessionPath |
+| 64 | `modules/nixos/apps/control.nix` | Empyrean NixOS Control (added 2026-12-24) |
 | 63 | `modules/home/dev/ssh.nix` | hardened ssh client |
 | 58 | `modules/nixos/core/hardware.nix` | i2c, MTP, AppImage, nix-ld, android udev |
 | 57 | `pkgs/sweet-ambar-blue/default.nix` | vendored Plasma style + Aurorae + colours |
@@ -4080,7 +4176,7 @@ a useful proxy for where the complexity is.
 | 20 | `modules/nixos/virt/libvirt.nix` | libvirtd + virt-manager |
 | 17 | `modules/nixos/apps/reverse-engineering.nix` | Ghidra, ImHex |
 | 17 | `modules/nixos/apps/office.nix` | LibreOffice, Obsidian |
-| 16 | `pkgs/default.nix` | local package list |
+| 19 | `pkgs/default.nix` | local package list |
 | 14 | `overlays/default.nix` | additions + modifications (Breeze wallpaper strip, §18.6.1) |
 | 5 | `lib/default.nix` | exports mkHost |
 | — | `modules/*/default.nix` (12 files) | each lists its siblings. **Nothing globs** |

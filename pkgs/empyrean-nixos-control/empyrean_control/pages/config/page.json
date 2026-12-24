@@ -1,0 +1,8 @@
+{
+  "title": "Settings",
+  "icon": "sliders-horizontal",
+  "group": "nixos",
+  "order": 50,
+  "about": "Search and switch your arctic.* options",
+  "find": "config options arctic toggle enable disable nix"
+}

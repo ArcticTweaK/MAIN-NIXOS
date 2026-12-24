@@ -1,0 +1,8 @@
+{
+  "title": "System",
+  "icon": "layers",
+  "group": "nixos",
+  "order": 40,
+  "about": "Rebuild, update and go back",
+  "find": "manage rebuild switch update generation rollback git commit flake"
+}

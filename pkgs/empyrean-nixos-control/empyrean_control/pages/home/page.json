@@ -1,0 +1,8 @@
+{
+  "title": "Home",
+  "icon": "house",
+  "group": "now",
+  "order": 10,
+  "about": "Is everything all right?",
+  "find": "overview dashboard start"
+}

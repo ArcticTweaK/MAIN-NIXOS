@@ -1,0 +1,8 @@
+{
+  "title": "Security",
+  "icon": "shield-check",
+  "group": "guard",
+  "order": 80,
+  "about": "Locks, ports and protections",
+  "find": "firewall secure boot encryption antivirus ports dns"
+}

@@ -1,0 +1,8 @@
+{
+  "title": "Performance",
+  "icon": "activity",
+  "group": "now",
+  "order": 20,
+  "about": "Processor, graphics, memory and heat, now and over time",
+  "find": "cpu gpu ram temperature slow lag usage stats apps"
+}

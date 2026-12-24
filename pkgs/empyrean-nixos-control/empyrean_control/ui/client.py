@@ -1,0 +1,138 @@
+"""The QML-facing side of the engine's socket."""
+
+import json
+
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtNetwork import QLocalSocket
+
+from .. import paths
+
+
+class Engine(QObject):
+    connectedChanged = Signal()
+    liveChanged = Signal()
+    appsChanged = Signal()
+    healthChanged = Signal()
+    candidateChanged = Signal()
+    jobsChanged = Signal()
+    infoChanged = Signal()
+    reply = Signal(int, "QVariant", str)
+    logLine = Signal(int, str)
+    jobUpdated = Signal("QVariant")
+    somethingChanged = Signal(str)  # an action finished; pages reload what it touched
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._connected = False
+        self._live, self._apps, self._health = {}, [], []
+        self._health_time = 0.0
+        self._candidate = None
+        self._jobs = {}
+        self._info = {"actions": [], "host": paths.host_name(), "version": "", "admin": False}
+        self._next = 1
+        self._hello = 0
+        self._watching = True
+        self._buffer = b""
+        self.socket = QLocalSocket(self)
+        self.socket.connected.connect(self._opened)
+        self.socket.disconnected.connect(self._closed)
+        self.socket.readyRead.connect(self._read)
+        self.retry = QTimer(self, interval=1500)
+        self.retry.timeout.connect(self._connect)
+        self.retry.start()
+        self._connect()
+
+    # ── connection ───────────────────────────────────────────────────────────
+    def _connect(self):
+        if self.socket.state() == QLocalSocket.LocalSocketState.UnconnectedState:
+            self._buffer = b""
+            self.socket.connectToServer(str(paths.socket_path()))
+
+    def _opened(self):
+        self._hello = self.request("hello", {})
+        self.request("watch", {"on": self._watching})
+
+    def _closed(self):
+        if self._connected:
+            self._connected = False
+            self.connectedChanged.emit()
+
+    def _read(self):
+        self._buffer += bytes(self.socket.readAll())
+        *lines, self._buffer = self._buffer.split(b"\n")
+        for line in lines:
+            try:
+                self._handle(json.loads(line))
+            except ValueError:
+                continue
+
+    def _handle(self, message):
+        event = message.get("event")
+        if event is None:
+            if message.get("id") == self._hello and "ok" in message:
+                self._welcome(message["ok"])
+            self.reply.emit(message.get("id") or 0, message.get("ok"), message.get("error") or "")
+            return
+        data = message.get("data")
+        if event == "live":
+            self._live = data
+            self.liveChanged.emit()
+        elif event == "apps":
+            self._apps = data
+            self.appsChanged.emit()
+        elif event == "health":
+            self._health, self._health_time = data["rows"], data["when"]
+            self.healthChanged.emit()
+        elif event == "candidate":
+            self._candidate = data
+            self.candidateChanged.emit()
+        elif event == "job":
+            self._jobs[data["id"]] = data
+            self.jobsChanged.emit()
+            self.jobUpdated.emit(data)
+        elif event == "log":
+            self.logLine.emit(data["id"], data["line"])
+        elif event == "changed":
+            self.somethingChanged.emit(data)
+
+    def _welcome(self, data):
+        self._info = {k: data[k] for k in ("actions", "host", "version", "admin")}
+        self._live, self._apps = data["live"] or {}, data["apps"]
+        self._health, self._health_time = data["health"]["rows"], data["health"]["when"]
+        self._candidate = data["candidate"]
+        self._jobs = {j["id"]: j for j in data["jobs"]}
+        self._connected = True
+        for signal in (
+            self.infoChanged, self.liveChanged, self.appsChanged, self.healthChanged,
+            self.candidateChanged, self.jobsChanged, self.connectedChanged,
+        ):  # fmt: skip
+            signal.emit()
+
+    def watch(self, on):
+        """Nobody is looking at a hidden window, so the engine can slow down."""
+        self._watching = on
+        if self._connected:
+            self.request("watch", {"on": on})
+
+    # ── for QML ──────────────────────────────────────────────────────────────
+    @Slot(str, "QVariantMap", result=int)
+    def request(self, call, args):
+        ident, self._next = self._next, self._next + 1
+        line = json.dumps({"id": ident, "call": call, "args": args}).encode() + b"\n"
+        if self.socket.state() == QLocalSocket.LocalSocketState.ConnectedState:
+            self.socket.write(line)
+        else:
+            QTimer.singleShot(0, lambda: self.reply.emit(ident, None, "The engine is not running."))
+        return ident
+
+    connected = Property(bool, lambda s: s._connected, notify=connectedChanged)
+    live = Property("QVariant", lambda s: s._live, notify=liveChanged)
+    apps = Property("QVariant", lambda s: s._apps, notify=appsChanged)
+    health = Property("QVariant", lambda s: s._health, notify=healthChanged)
+    healthTime = Property(float, lambda s: s._health_time, notify=healthChanged)
+    candidate = Property("QVariant", lambda s: s._candidate, notify=candidateChanged)
+    jobs = Property("QVariant", lambda s: sorted(s._jobs.values(), key=lambda j: -j["id"])[:20], notify=jobsChanged)
+    actions = Property("QVariant", lambda s: s._info["actions"], notify=infoChanged)
+    host = Property(str, lambda s: s._info["host"], notify=infoChanged)
+    version = Property(str, lambda s: s._info["version"], notify=infoChanged)
+    admin = Property(bool, lambda s: s._info["admin"], notify=infoChanged)

@@ -558,6 +558,10 @@
 
     # ── Applications ────────────────────────────────────────────────────────
     apps = {
+      # Empyrean NixOS Control, added 2026-12-24. The graphical successor to
+      # nix-manage.sh, which stays for when there is no desktop.
+      control.enable = true;
+
       flatpak = {
         enable = true;
         apps = [
@@ -672,6 +676,55 @@
       health = {
         scrub.enable = true;
         smart.enable = true;
+      };
+
+      # Added 2026-12-24. Until then every file here existed on one SSD only.
+      # Needs `empyrean-backup setup` once by hand (password on paper, Proton
+      # sign-in); until that is done the timer does nothing.
+      #
+      # Recordings and montages (~/media, 168 GB) are left out on purpose
+      # until they have been sorted. Everything listed is ~4 GB.
+      backup = {
+        enable = true;
+        paths = [
+          "Documents"
+          "EMPYREAN"
+          "Pictures"
+          "Desktop"
+          "nixos-config"
+          "media/MUSIC"
+          "media/cop-chase-montage.kdenlive"
+          "media/erlc-dogshitting.kdenlive"
+          ".ssh"
+          ".gnupg"
+          ".config" # includes sops/age/keys.txt, which opens ./secrets
+          ".claude"
+          ".local/share/cellar/accounts.dat"
+          ".local/share/cellar/backups"
+          ".local/share/PrismLauncher/instances"
+          ".local/share/empyrean-ai/personal.sqlite3"
+          ".local/share/empyrean-control/history.sqlite3"
+        ];
+        exclude = [
+          # Rebuilt by the app that made them.
+          "node_modules"
+          "__pycache__"
+          ".venv"
+          ".direnv"
+          "*Cache*"
+          "Service Worker"
+          "Crashpad"
+          "component_crx_cache"
+          # Unity rebuilds Library from Assets.
+          "**/Library/Artifacts"
+          "**/Library/PackageCache"
+          # 3.2 GB Ghidra project without its .gpr file.
+          "Documents/Sober.rep"
+          # Downloaded again by its app.
+          ".config/unityhub"
+        ];
+        # Small, and the one file whose loss would hurt most.
+        canary = "Documents/MAIN-PASSWORD-DATABASE.kdbx";
       };
     };
   };

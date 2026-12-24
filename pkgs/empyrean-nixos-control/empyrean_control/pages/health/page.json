@@ -1,0 +1,8 @@
+{
+  "title": "Health",
+  "icon": "heart-pulse",
+  "group": "now",
+  "order": 30,
+  "about": "Every check, crashes, errors and scheduled jobs",
+  "find": "services failed logs journal errors crash timers"
+}

@@ -1,0 +1,8 @@
+{
+  "title": "Preferences",
+  "icon": "settings",
+  "group": "app",
+  "order": 110,
+  "about": "How this app behaves, and your own pages",
+  "find": "options plugins tray autostart about assistant ai"
+}

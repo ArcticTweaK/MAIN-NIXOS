@@ -1,0 +1,8 @@
+{
+  "title": "Backups",
+  "icon": "cloud-upload",
+  "group": "nixos",
+  "order": 70,
+  "about": "Encrypted copies on Proton Drive",
+  "find": "restic proton drive restore snapshot"
+}

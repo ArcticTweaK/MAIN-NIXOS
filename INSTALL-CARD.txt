@@ -180,7 +180,9 @@ BEFORE YOU START — have on the USB stick:
   [ ] Steam       — sign in, re-download games
   [ ] Roblox      — open Sober, sign in
   [ ] Brave       — sign in to Brave Sync
-  [ ] ~/.ssh ~/.gnupg  — from backup if you kept one
+  [ ] Your files  — empyrean-backup setup  (paper password!)
+                    empyrean-backup restore ~/Restored
+                    (has ~/.ssh ~/.gnupg ~/.config too)
 
 ================================================================================
  IF SOMETHING GOES WRONG

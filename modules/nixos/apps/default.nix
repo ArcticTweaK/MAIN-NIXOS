@@ -2,6 +2,7 @@ _:
 
 {
   imports = [
+    ./control.nix
     ./flatpak.nix
     ./browsers.nix
     ./dev.nix

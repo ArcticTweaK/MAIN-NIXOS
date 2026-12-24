@@ -5,7 +5,7 @@
 #    - as flake output   .#<name>
 #    - as pkgs.<name>    via overlays/default.nix `additions`
 #
-#  Empty for now, but wired up so adding one is a single line.
+#  Adding one is a single line below.
 # ─────────────────────────────────────────────────────────────────────────────
 
 {
@@ -13,4 +13,7 @@
   # than fetched — see each package's header for why.
   sweet-ambar-blue = pkgs.callPackage ./sweet-ambar-blue { };
   simpletux-splash = pkgs.callPackage ./simpletux-splash { };
+
+  # This computer's own control center. Switch: arctic.apps.control.enable.
+  empyrean-nixos-control = pkgs.callPackage ./empyrean-nixos-control { };
 }

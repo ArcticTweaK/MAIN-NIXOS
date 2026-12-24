@@ -113,8 +113,10 @@ su - arctic                             # in a fresh TTY
 
 # 0.4  Back up the age key off this machine. Verify you can read it back.
 
-# 0.5  Back up what the repo cannot rebuild.
-#      ~/.ssh ~/.gnupg ~/.var/app (Sober's Roblox login lives here)
+# 0.5  Back up what the repo cannot rebuild. Your own files first:
+empyrean-backup run && empyrean-backup test   # and have the paper password ready
+#      NOT in that backup, copy these yourself:
+#      ~/.var/app (Sober's Roblox login lives here)
 #      /etc/NetworkManager/system-connections   /var/lib/libvirt
 #      ~/.local/share/Steam is ~119 GB — back up or plan to re-download.
 
@@ -312,7 +314,16 @@ this after any BIOS update, CMOS clear, or "load optimised defaults".
 
 ## Phase 7 — after
 
-Restore `~/.ssh`, `~/.gnupg`, `~/.var/app`, NetworkManager connections, Steam.
+Your own files, from Proton Drive:
+
+```
+empyrean-backup setup                # sign in, then type the password from paper
+empyrean-backup restore ~/Restored   # then move what you want into place
+```
+
+That holds `~/.ssh`, `~/.gnupg`, `~/.config`, Documents, EMPYREAN, Pictures and
+the rest of `arctic.disk.backup.paths`. Restore separately: `~/.var/app`,
+NetworkManager connections, Steam.
 
 **Things this config deliberately does not reproduce.** All are a login, not a
 restore — which is why they are not worth the complexity of declaring:

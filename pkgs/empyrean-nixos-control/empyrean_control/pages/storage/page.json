@@ -1,0 +1,8 @@
+{
+  "title": "Storage",
+  "icon": "hard-drive",
+  "group": "nixos",
+  "order": 60,
+  "about": "What uses the disk, and getting space back",
+  "find": "disk space full clean trash cache big files"
+}
