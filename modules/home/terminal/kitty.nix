@@ -21,6 +21,19 @@ in
       type = lib.types.str;
       default = "0.90";
     };
+
+    blur = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Blur what shows through the window. Only matters below opacity 1.
+
+        Without it, text in the window behind stays readable through the
+        terminal and looks like leftover output. kitty can ask KWin for this
+        since at least 0.51.1 (0.49.2 could not). KWin's own blur effect has
+        to be on, which it is by default in Plasma.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -36,6 +49,7 @@ in
         # ── Transparency ────────────────────────────────────────────────────
         background_opacity = cfg.opacity;
         dynamic_background_opacity = true;
+        background_blur = if cfg.blur then 1 else 0; # on Wayland it is only on or off
 
         # ── Tokyo Night ─────────────────────────────────────────────────────
         foreground = "#c0caf5";
@@ -71,13 +85,26 @@ in
         # ── Window ──────────────────────────────────────────────────────────
         window_padding_width = 8;
         hide_window_decorations = "no";
-        confirm_os_window_close = 0;
+        # Ask before closing only when something is still running, so a stray
+        # click cannot kill a rebuild. An idle prompt closes without asking.
+        confirm_os_window_close = -1;
+
+        # ── Splits ──────────────────────────────────────────────────────────
+        # "splits" must be first: --location=vsplit/hsplit do nothing in any
+        # other layout. "stack" is what ctrl+shift+m uses to zoom one split.
+        enabled_layouts = "splits,stack";
+        window_border_width = "1pt";
+        active_border_color = "#7aa2f7";
+        inactive_border_color = "#414868";
+        inactive_text_alpha = "-0.75"; # negative: only dims when there are splits
 
         # ── Tabs ────────────────────────────────────────────────────────────
         tab_bar_edge = "bottom";
         tab_bar_style = "powerline";
         tab_powerline_style = "slanted";
-        tab_title_template = "{index}: {title}";
+        # Bell and activity marks, then a sign when a split is zoomed.
+        tab_title_template = "{bell_symbol}{activity_symbol}{index}: {title}{' [zoom]' if layout_name == 'stack' and num_windows > 1 else ''}";
+        tab_activity_symbol = "● ";
         active_tab_foreground = "#000000";
         active_tab_background = "#7aa2f7";
         active_tab_font_style = "bold";
@@ -87,19 +114,23 @@ in
 
         # ── Performance ─────────────────────────────────────────────────────
         repaint_delay = 8;
-        input_delay = 1;
+        # Was 1. Lower values can draw a full-screen program half-updated, which
+        # shows as flicker. Typing is not slower: echoes skip this delay.
+        input_delay = 3;
         sync_to_monitor = "yes";
 
-        # ── Font rendering ──────────────────────────────────────────────────
-        font_features = "JetBrainsMono-Regular +liga +calt";
+        # Ligatures are on by default in the font and in kitty.
         disable_ligatures = "never";
-        text_rendering_engine = "harfbuzz";
 
         # ── Bell ────────────────────────────────────────────────────────────
         enable_audio_bell = false;
         visual_bell_duration = "0";
 
-        scrollback_lines = 10000;
+        scrollback_lines = 20000;
+
+        # A desktop notification when a command that took 30 s or more ends
+        # while you are in another window.
+        notify_on_cmd_finish = "unfocused 30";
 
         # ── Misc ────────────────────────────────────────────────────────────
         shell = "/run/current-system/sw/bin/fish";
@@ -121,15 +152,20 @@ in
         "ctrl+shift+k" = "neighboring_window up";
         "ctrl+shift+j" = "neighboring_window down";
 
+        "ctrl+shift+m" = "toggle_layout stack"; # zoom this split, again to go back
+
         # Tabs
         "ctrl+shift+t" = "new_tab_with_cwd";
-        "ctrl+shift+w" = "close_tab";
+        "ctrl+shift+w" = "close_window_with_confirmation ignore-shell"; # this split; the tab goes with its last one
+        "ctrl+shift+q" = "close_tab";
         "ctrl+shift+right" = "next_tab";
         "ctrl+shift+left" = "previous_tab";
 
-        # Font size
-        "ctrl+shift+scroll_up" = "change_font_size all +1.0";
-        "ctrl+shift+scroll_down" = "change_font_size all -1.0";
+        # Font size (ctrl+shift+wheel is under mouseBindings)
+        "ctrl+equal" = "change_font_size all +1.0";
+        "ctrl+plus" = "change_font_size all +1.0";
+        "ctrl+minus" = "change_font_size all -1.0";
+        "ctrl+0" = "change_font_size all 0";
         "ctrl+shift+0" = "change_font_size all 0";
 
         # Transparency on the fly
@@ -144,8 +180,19 @@ in
         "ctrl+shift+page_up" = "scroll_page_up";
         "ctrl+shift+page_down" = "scroll_page_down";
 
-        # Clear
-        "ctrl+shift+delete" = "clear_terminal scroll active";
+        "ctrl+shift+f" = "search_scrollback"; # n / N for next and previous, q to leave
+        "ctrl+shift+b" = "show_scrollback"; # was ctrl+shift+h, which moves between splits here
+
+        # Clear: screen and history, keeps what you are typing. Same as `clear`
+        # in fish (shell/fish.nix). ctrl+l only moves the screen into history.
+        # Two steps, because `to_cursor` alone left 78 of 100 test lines behind
+        # (0.51.1, 2026-12-24).
+        "ctrl+shift+delete" = "combine : clear_terminal to_cursor_scroll active : clear_terminal scrollback active";
+      };
+
+      mouseBindings = {
+        "ctrl+shift+wheel_up" = "press grabbed,ungrabbed change_font_size all +1.0";
+        "ctrl+shift+wheel_down" = "press grabbed,ungrabbed change_font_size all -1.0";
       };
     };
   };

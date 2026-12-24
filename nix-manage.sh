@@ -20,8 +20,17 @@ DIM='\033[2m'
 NC='\033[0m'
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+# The menu lives on the terminal's second screen, like nvim or less do. Drawn on
+# the normal one, every redraw pushed the top of the box into the scrollback,
+# where it showed up after `clear`. Command output stays on the normal screen,
+# so a build log can still be scrolled after the script ends.
+MENU_ON=0
+menu_on()  { printf '\033[?1049h\033[H\033[2J'; MENU_ON=1; }
+menu_off() { if (( MENU_ON )); then printf '\033[?1049l'; MENU_ON=0; fi; }
+trap menu_off EXIT
+
 header() {
-  clear
+  menu_on
   echo -e "${BLUE}${BOLD}╔═══════════════════════════════════════════════╗${NC}"
   echo -e "${BLUE}${BOLD}║   NIX-MANAGE  ·  config: ${FLAKE_NAME}               ║${NC}"
   echo -e "${BLUE}${BOLD}╚═══════════════════════════════════════════════╝${NC}"
@@ -126,6 +135,7 @@ while true; do
   echo -e "  ${RED}q)${NC} Exit"
   echo -e "\n${DIM}─────────────────────────────────────────────────${NC}"
   read -rp "  Selection: " choice
+  [[ "$choice" == [1-9qQ] ]] && menu_off
 
   case $choice in
     # ── Rebuild & switch ──────────────────────────────────────────────────────

@@ -577,19 +577,10 @@ in
           description = ''
             Blur what is behind translucent windows.
 
-            DOES NOT APPLY TO KITTY, despite what this said until 2026-11-03.
-            KWin can only blur behind a window that asks for it through the KDE
-            Wayland protocol, and kitty does not implement it:
-
-                grep -rl 'org_kde_kwin_blur' /nix/store/*kitty*/   # nothing
-
-            So kitty's 0.90 opacity (modules/home/terminal/kitty.nix) shows the
-            window behind it sharply and fully legible, and turning this on will
-            not soften that. The only lever for the terminal is its own opacity;
-            kitty binds ctrl+shift+a>1 to go opaque on the fly without a rebuild.
-
-            Still worth having for Plasma's own translucent surfaces — panels,
-            the overview, Dolphin's sidebar — which do request a blur region.
+            KWin only blurs behind windows that ask for it: Plasma's panels, the
+            overview, Dolphin's sidebar, and since 2026-12-24 kitty
+            (arctic.terminal.kitty.blur). kitty 0.49.2 could not ask; 0.51.1 can.
+            Turning this off makes the terminal see-through but sharp again.
           '';
         };
 

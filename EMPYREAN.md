@@ -1224,6 +1224,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | `terminal.kitty.fontFamily` | terminal/kitty.nix | str | `"JetBrainsMono Nerd Font"` | — |
 | `terminal.kitty.fontSize` | terminal/kitty.nix | int | `19` | **`mkDefault 19`** |
 | `terminal.kitty.opacity` | terminal/kitty.nix | str | `"0.90"` | — |
+| `terminal.kitty.blur` | terminal/kitty.nix | bool | **true** | — (2026-12-24) |
 | `discord.enable` | discord.nix | bool | false | **true** |
 | `discord.hardwareAcceleration` | discord.nix | bool | **true** | true (was `false` in the app until 2026-11-30) |
 | `discord.plugins` | discord.nix | attrsOf anything | `{}` | **`import ./discord.nix`** — 34 plugins |
@@ -1862,7 +1863,10 @@ Always: `sys-check`, `net-scan`, `net-quick`, `net-full`, `net-net`, `net-ls` �
 `$HOME/scripts/*` — personal scripts kept out of `/etc` so root's PATH stays
 clean. **These scripts are imperative state and are not in this repo** (§22).
 
-`interactiveShellInit`: zoxide init, empty greeting, `C-l` rebind,
+`functions.clear`: clears the scrollback as well as the screen (§13.4). `C-l` is
+fish's own: it moves the screen into the history.
+
+`interactiveShellInit`: zoxide init, empty greeting,
 `PAGER=cat`, `$HOME/.npm-global/bin` added to PATH.
 
 `home.sessionPath = [ "$HOME/scripts" "$HOME/.cargo/bin" ]`. This was previously
@@ -1916,34 +1920,47 @@ This is a **client** config. This host runs no sshd (§22).
 ### 13.4 `arctic.terminal.kitty` — `home/terminal/kitty.nix`
 
 Tokyo Night palette, beam cursor without blink, powerline slanted tabs at the
-bottom, `repaint_delay 8` / `input_delay 1` / `sync_to_monitor yes`, harfbuzz
-with JetBrainsMono ligatures (`+liga +calt`), `copy_on_select = clipboard`,
-`shell = /run/current-system/sw/bin/fish`, `editor = nvim`, 10k scrollback, no
-audio bell, `confirm_os_window_close = 0`.
+bottom, `copy_on_select = clipboard`, `shell = /run/current-system/sw/bin/fish`,
+`editor = nvim`, 20k scrollback, no audio bell.
 
-Keybindings cover splits (`ctrl+shift+\` / `-`), hjkl split navigation, tabs,
-font size, live opacity (`ctrl+shift+a>m` / `>l` / `>1` / `>d`), and scrollback.
+Reworked 2026-12-24 (kitty 0.51.1). What is easy to get wrong:
 
-**The `0.90` opacity is not softened by `arctic.plasma.kwin.effects.blur`**, and
-believing otherwise wastes an afternoon. KWin blurs only behind windows that
-request a blur region through the KDE Wayland protocol, and kitty does not
-implement it — verified on kitty 0.49.2:
+- **`clear` wipes the history too.** xterm-kitty's `clear` is `\E[H\E[2J` with no
+  `\E[3J`, so it empties the screen and leaves the scrollback. The `manage` menu
+  used to be taller than the window, so one scroll up after `clear` showed the
+  top of its box, which looked like a broken clear. Fixed twice: fish has a
+  `clear` function that also sends `\E[3J` (`home/shell/fish.nix`), and `manage`
+  draws its menu on the alternate screen. `ctrl+l` is the gentle version: it
+  moves the screen into history. `command clear` is still the plain one.
+- **`splits` must stay first in `enabled_layouts`.** `launch --location=vsplit`
+  does nothing in any other layout. Until 2026-12-24 every layout was enabled,
+  the first by alphabet was `fat`, and the split keys did not split side by side.
+- **`background_blur` is on.** kitty 0.49.2 could not ask KWin for blur, so the
+  window behind showed through sharp and readable at 0.90 opacity. 0.51.1 can.
+  `ctrl+shift+a>1` still goes opaque live, `>d` restores the default.
+- **`confirm_os_window_close = -1`** asks only when something is running, so a
+  stray click cannot kill a rebuild.
+- **kitty reports ignored settings only in the journal.** Three lines had been
+  dead for months. After an edit:
+  `journalctl --user -b | grep -E 'kitty.*(Ignoring|unknown)'`.
 
-```sh
-grep -rl 'org_kde_kwin_blur' /nix/store/*kitty*/   # nothing
-```
+| Keys (`ctrl+shift+` unless noted) | Does |
+|---|---|
+| `\` / `-` / `enter` | split right / split below / new split, same folder |
+| `h` `j` `k` `l` | move between splits |
+| `m` | zoom this split, again to go back |
+| `w` / `q` | close this split / the whole tab |
+| `t`, `left`, `right` | new tab, previous, next |
+| `f` | search the history (`n`/`N`, `q` leaves) |
+| `b` / `g` | history / last command's output in a pager |
+| `z` / `x` | jump to the previous / next prompt |
+| `e` | open a link on screen by typing its letters |
+| `delete` | clear screen and history, keep what you are typing |
+| `ctrl` `+` `-` `0`, or wheel with `ctrl+shift` | font size |
+| `f3` | every command, searchable |
 
-So the window behind kitty shows through **sharply and legibly**, which reads
-convincingly as a redraw bug or leftover UI — especially right after quitting
-and relaunching a full-screen TUI like `manage`, where the thing behind is
-whatever you were just reading. It is not a bug and not scrollback: under kitty
-`clear` emits `\E[H\E[2J` with no `\E[3J`, so it clears the viewport and leaves
-history intact (which is what you want — the build log stays scrollable after
-option 1).
-
-Kept at 0.90 deliberately (confirmed 2026-11-03). The only lever is kitty's own
-opacity; `ctrl+shift+a>1` goes opaque live, `>d` restores the default, neither
-needs a rebuild.
+A command that ran 30 s or more sends a notification when it ends while another
+window has focus.
 
 ### 13.5 `arctic.home.packages` — `home/packages.nix`
 
@@ -3582,6 +3599,10 @@ remove.
 bottom with built/running/expected derivations and downloads. Errors still print
 in full. Delete the flag there to get the old scrolling output back.
 
+**The menu is on the terminal's alternate screen** (since 2026-12-24), so it
+leaves nothing behind. What the options print stays on the normal screen and can
+be scrolled after you quit.
+
 **The script holds no retention policy of its own** (since 2026-11-03). It
 reads the one in force off the RUNNING system and prints it under the menu:
 
@@ -4119,7 +4140,7 @@ a useful proxy for where the complexity is.
 | 162 | `modules/nixos/disk/backup.nix` | restic + Proton Drive: options, units (added 2026-12-24; the tool is `backup.sh`) |
 | 159 | `pkgs/empyrean-nixos-control/default.nix` | packages the control center, its root helper and polkit rule |
 | 155 | `modules/nixos/disk/impermanence.nix` | ephemeral root + the persist list |
-| 152 | `modules/home/terminal/kitty.nix` | Tokyo Night kitty config |
+| 199 | `modules/home/terminal/kitty.nix` | Tokyo Night kitty config |
 | 140 | `modules/nixos/network/dns.nix` | resolved, DoT, DNSSEC, provider table |
 | 118 | `hosts/arctic/disko.nix` | LUKS + btrfs subvolume layout |
 | 117 | `flake.nix` | inputs and outputs |
@@ -4138,7 +4159,7 @@ a useful proxy for where the complexity is.
 | 70 | `modules/nixos/network/tools.nix` | diagnostics, capture, scanning |
 | 68 | `modules/nixos/gaming/peripherals.nix` | Wooting, Logitech, Pico |
 | 67 | `modules/nixos/gaming/performance.nix` | gamescope, gamemode, nofile |
-| 66 | `modules/home/shell/fish.nix` | fish, aliases, sessionPath |
+| 87 | `modules/home/shell/fish.nix` | fish, aliases, sessionPath |
 | 64 | `modules/nixos/apps/control.nix` | Empyrean NixOS Control (added 2026-12-24) |
 | 63 | `modules/home/dev/ssh.nix` | hardened ssh client |
 | 58 | `modules/nixos/core/hardware.nix` | i2c, MTP, AppImage, nix-ld, android udev |
@@ -4181,7 +4202,7 @@ a useful proxy for where the complexity is.
 | 5 | `lib/default.nix` | exports mkHost |
 | — | `modules/*/default.nix` (12 files) | each lists its siblings. **Nothing globs** |
 
-Non-Nix files: `README.md` (327), `nix-manage.sh` (200), `INSTALL-CARD.txt`,
+Non-Nix files: `README.md` (327), `nix-manage.sh` (312), `INSTALL-CARD.txt`,
 `.sops.yaml`, `.gitignore`, `secrets/arctic.yaml`, `flake.lock`, and this file.
 
 ---

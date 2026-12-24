@@ -52,10 +52,25 @@ in
       # $HOME/scripts stays on home.sessionPath below: harmless when absent,
       # and correct the moment the directory exists again.
 
+      # xterm-kitty's `clear` wipes the visible screen and leaves history alone,
+      # on purpose. One scroll up then shows old output again (after `manage`: the
+      # top of its box), which looks like a broken clear. Here clear means clear.
+      functions.clear = {
+        description = "Clear the screen and the scrollback";
+        body = ''
+          if set -q argv[1]
+            command clear $argv
+          else
+            command clear; and printf '\e[3J'
+          end
+        '';
+      };
+
+      # ctrl+l is not bound here any more: the old binding ran `clear`, which would
+      # now drop the history too. fish's own ctrl+l moves the screen into history.
       interactiveShellInit = ''
         zoxide init fish | source
         set fish_greeting ""
-        bind \cl 'clear; commandline -f repaint'
         # Stop commands from opening a pager
         set -x PAGER cat
         fish_add_path $HOME/.npm-global/bin
