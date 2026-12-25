@@ -31,6 +31,8 @@ void Problems::set(const QList<Problem> &list)
             to = text.size();
         while (to < text.size() && (text[to].isLetterOrNumber() || text[to] == u'_'))
             ++to;
+        if (p.end > from)
+            to = qMin(p.end, int(text.size()));
         if (to == from)
             to = qMin(from + 1, int(text.size()));
         auto wave = KTextEditor::Attribute::Ptr(new KTextEditor::Attribute);
@@ -57,6 +59,14 @@ QString Problems::at(int line) const
 {
     const auto s = shown(line);
     return s ? s->problem.text : QString();
+}
+
+QString Problems::under(KTextEditor::Cursor place) const
+{
+    for (const auto &s : m_shown)
+        if (s.range->toRange().contains(place))
+            return s.problem.text;
+    return {};
 }
 
 QList<int> Problems::inlineNotes(int line) const

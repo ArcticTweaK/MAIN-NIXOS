@@ -1,0 +1,325 @@
+diff --git a/src/render/katerenderer.cpp b/src/render/katerenderer.cpp
+index 636b98d..48d74dc 100644
+--- a/src/render/katerenderer.cpp
++++ b/src/render/katerenderer.cpp
+@@ -861,8 +861,6 @@ void KateRenderer::paintTextLine(QPainter &paint,
+                     paint.fillRect(0, lineHeight() * i, range->shiftX - xStart, lineHeight(), QBrush(config()->selectionColor()));
+                 }
+ 
+-                // paint the normal filling for the word wrap markers
+-                paint.fillRect(0, lineHeight() * i, range->shiftX - xStart, lineHeight(), QBrush(config()->wordWrapMarkerColor(), Qt::Dense4Pattern));
+             }
+         }
+ 
+@@ -891,7 +889,7 @@ void KateRenderer::paintTextLine(QPainter &paint,
+                     }
+                 }
+             }
+-            if (!skipPrimary) {
++            if (!skipPrimary && !m_viewDrawsCaret) {
+                 paintCaret(*cursor, range, paint, xStart, xEnd);
+             }
+         }
+diff --git a/src/render/katerenderer.h b/src/render/katerenderer.h
+index 21c3066..a9aff93 100644
+--- a/src/render/katerenderer.h
++++ b/src/render/katerenderer.h
+@@ -458,6 +458,12 @@ private:
+     // some internal flags
+     KTextEditor::caretStyles m_caretStyle;
+     bool m_drawCaret;
++
++public:
++    // The view draws its main caret itself, so that it can glide.
++    bool m_viewDrawsCaret = false;
++
++private:
+     bool m_showSelections;
+     bool m_showTabs;
+     KateDocumentConfig::WhitespaceRendering m_showSpaces = KateDocumentConfig::None;
+diff --git a/src/view/kateviewhelpers.cpp b/src/view/kateviewhelpers.cpp
+index e9cc1d2..23809cc 100644
+--- a/src/view/kateviewhelpers.cpp
++++ b/src/view/kateviewhelpers.cpp
+@@ -1752,7 +1752,15 @@ void KateIconBorder::dropEvent(QDropEvent *event)
+ 
+ void KateIconBorder::paintEvent(QPaintEvent *e)
+ {
+-    paintBorder(e->rect().top(), e->rect().bottom());
++    const int glide = m_viewInternal->glide();
++    if (!glide) {
++        paintBorder(e->rect().top(), e->rect().bottom());
++        return;
++    }
++    paintBorder(0, height());
++    QPainter p(this);
++    p.setClipRect(glide > 0 ? QRect(0, 0, width(), glide) : QRect(0, height() + glide, width(), -glide));
++    p.drawPixmap(m_viewInternal->glideGap(), m_viewInternal->glideBorder());
+ }
+ 
+ static void paintTriangle(QPainter &painter, QColor c, int xOffset, int yOffset, int width, int height, bool open)
+@@ -2038,6 +2046,7 @@ void KateIconBorder::paintBorder(uint firstY, uint lastY)
+     }
+ 
+     QPainter p(this);
++    p.translate(0, m_viewInternal->glide());
+     p.setFont(m_view->renderer()->currentFont()); // for line numbers
+ 
+     KTextEditor::AnnotationModel *model = m_view->annotationModel() ? m_view->annotationModel() : m_doc->annotationModel();
+diff --git a/src/view/kateviewinternal.cpp b/src/view/kateviewinternal.cpp
+index 992f23d..25e5762 100644
+--- a/src/view/kateviewinternal.cpp
++++ b/src/view/kateviewinternal.cpp
+@@ -56,7 +56,9 @@
+ #include <QScopeGuard>
+ #include <QScroller>
+ #include <QStyle>
++#include <QScreen>
+ #include <QToolTip>
++#include <cmath>
+ 
+ static const bool debugPainting = false;
+ 
+@@ -278,6 +280,8 @@ KateViewInternal::KateViewInternal(KTextEditor::ViewPrivate *view)
+     connect(&m_scrollTimer, &QTimer::timeout, this, &KateViewInternal::scrollTimeout);
+ 
+     connect(&m_cursorTimer, &QTimer::timeout, this, &KateViewInternal::cursorTimeout);
++    m_glideTimer.setTimerType(Qt::PreciseTimer);
++    connect(&m_glideTimer, &QTimer::timeout, this, &KateViewInternal::glideStep);
+ 
+     connect(&m_textHintTimer, &QTimer::timeout, this, &KateViewInternal::textHintTimeout);
+ 
+@@ -523,6 +527,15 @@ void KateViewInternal::scrollPos(KTextEditor::Cursor &c, bool force, bool called
+         viewLinesScrolled = cache()->displayViewLine(c);
+     }
+ 
++    // Only when what is on screen still matches the text: painting old layouts is not safe.
++    const bool gliding = viewLinesScrolledUsable && viewLinesScrolled != 0 && isVisible() && m_paintedRevision == doc()->revision();
++    if (gliding) {
++        startGlide(viewLinesScrolled);
++    } else {
++        stopGlide();
++        m_caretShown = QPointF(-1, -1);
++    }
++
+     m_startPos.setPosition(c);
+ 
+     // set false here but reversed if we return to makeVisible
+@@ -538,7 +551,7 @@ void KateViewInternal::scrollPos(KTextEditor::Cursor &c, bool force, bool called
+ 
+         Q_ASSERT(lines >= 0);
+ 
+-        if (!calledExternally && qAbs(viewLinesScrolled) < lines &&
++        if (!gliding && !calledExternally && qAbs(viewLinesScrolled) < lines &&
+             // NOTE: on some machines we must update if the floating widget is visible
+             //       otherwise strange painting bugs may occur during scrolling...
+             !((view()->m_messageWidgets[KTextEditor::Message::TopInView] && view()->m_messageWidgets[KTextEditor::Message::TopInView]->isVisible())
+@@ -3312,6 +3325,7 @@ void KateViewInternal::contextMenuEvent(QContextMenuEvent *e)
+ 
+ void KateViewInternal::mousePressEvent(QMouseEvent *e)
+ {
++    stopGlide(); // you click on what is really there
+     if (sendMouseEventToInputContext(e)) {
+         return;
+     }
+@@ -3815,7 +3829,9 @@ void KateViewInternal::paintEvent(QPaintEvent *e)
+         qCDebug(LOG_KTE) << "GOT PAINT EVENT: Region" << e->region();
+     }
+ 
+-    const QRect &unionRect = e->rect();
++    // A glide moves everything, so then all of it is painted.
++    const int glideY = glide();
++    const QRect unionRect = glideY ? rect() : e->rect();
+ 
+     int xStart = m_startX + unionRect.x();
+     int xEnd = xStart + unionRect.width();
+@@ -3826,6 +3842,9 @@ void KateViewInternal::paintEvent(QPaintEvent *e)
+     const KTextEditor::Cursor pos = m_cursor;
+ 
+     QPainter paint(this);
++    paint.translate(0, glideY);
++    const auto style = m_currentInputMode->caretStyle();
++    renderer()->m_viewDrawsCaret = style == KTextEditor::caretStyles::Line;
+ 
+     // save for the text animation
+     paint.save();
+@@ -3896,13 +3915,126 @@ void KateViewInternal::paintEvent(QPaintEvent *e)
+     // restore for the text animation
+     paint.restore();
+ 
++    m_paintedRevision = doc()->revision();
++    if (style == KTextEditor::caretStyles::Line) {
++        paintGlidingCaret(paint);
++    }
++    renderer()->m_viewDrawsCaret = false;
++    if (glideY) {
++        paint.save();
++        paint.translate(0, -glideY);
++        paint.setClipRect(glideY > 0 ? QRect(0, 0, width(), glideY) : QRect(0, height() + glideY, width(), -glideY));
++        paint.drawPixmap(glideGap(), m_glideText);
++        paint.restore();
++    }
++
+     if (m_textAnimation) {
+         m_textAnimation->draw(paint);
+     }
+ }
+ 
++void KateViewInternal::startSteps()
++{
++    if (!m_glideTimer.isActive()) {
++        m_glideClock.start();
++        const auto s = screen();
++        m_glideTimer.start(qBound(3, int(1000 / (s ? s->refreshRate() : 60.0)), 16));
++    }
++}
++
++void KateViewInternal::startGlide(int viewLines)
++{
++    // What you see now, also when it is itself still gliding.
++    const QPixmap text = grab();
++    const QPixmap border = m_leftBorder->grab();
++    const int h = renderer()->lineHeight();
++    m_glideText = text;
++    m_glideBorder = border;
++    const qreal before = m_glide;
++    m_glide = qBound(-qreal(height() - h), before + viewLines * h, qreal(height() - h));
++    m_glideFrom = m_glide;
++    if (m_caretShown.y() >= 0) {
++        m_caretShown.ry() -= viewLines * h; // the caret belongs to the text
++        m_caretTarget.ry() -= viewLines * h;
++    }
++    startSteps();
++}
++
++void KateViewInternal::stopGlide()
++{
++    if (m_glide != 0) {
++        m_glide = 0;
++        update();
++        m_leftBorder->update();
++    }
++    m_glideText = QPixmap();
++    m_glideBorder = QPixmap();
++}
++
++void KateViewInternal::glideStep()
++{
++    // The same speed on every screen: it depends on time, not on the number of steps.
++    const qreal ms = qMin<qreal>(50, m_glideClock.nsecsElapsed() / 1e6);
++    m_glideClock.start();
++    bool more = false;
++    if (m_glide != 0) {
++        m_glide *= std::exp(-ms / 38.0);
++        if (qAbs(m_glide) < 0.5) {
++            stopGlide();
++        } else {
++            more = true;
++            update();
++            m_leftBorder->update();
++        }
++    }
++    const QPointF left = m_caretTarget - m_caretShown;
++    if (!left.isNull()) {
++        const QRect old = caretRect();
++        if (left.manhattanLength() < 0.6) {
++            m_caretShown = m_caretTarget;
++        } else {
++            m_caretShown += left * (1 - std::exp(-ms / 24.0));
++            more = true;
++        }
++        update(old | caretRect());
++    }
++    if (!more) {
++        m_glideTimer.stop();
++    }
++}
++
++QRect KateViewInternal::caretRect() const
++{
++    return QRectF(m_caretShown, QSizeF(2, renderer()->lineHeight())).toAlignedRect().adjusted(-1, -1, 1, 1).translated(0, glide());
++}
++
++void KateViewInternal::paintGlidingCaret(QPainter &paint)
++{
++    const QPoint at = cursorCoordinates(false);
++    if (at.y() < 0) {
++        m_caretShown = m_caretTarget = QPointF(-1, -1);
++        return;
++    }
++    if (m_caretShown.y() == -1 && m_caretShown.x() == -1) {
++        m_caretShown = m_caretTarget = at; // it was not there before: nothing to glide from
++    }
++    if (m_caretTarget != QPointF(at)) {
++        m_caretTarget = at;
++        startSteps();
++    }
++    if (!renderer()->drawCaret() || !view()->isCursorVisible()) {
++        return;
++    }
++    paint.save();
++    paint.setRenderHint(QPainter::Antialiasing, m_caretShown != m_caretTarget);
++    paint.fillRect(QRectF(m_caretShown, QSizeF(2, renderer()->lineHeight())), renderer()->attribute(KSyntaxHighlighting::Theme::TextStyle::Normal)->foreground());
++    paint.restore();
++}
++
+ void KateViewInternal::resizeEvent(QResizeEvent *e)
+ {
++    stopGlide();
++    m_caretShown = QPointF(-1, -1);
+     // resizing can be very expensive because of the updateView() call
+     // so doing a resize on every event can make it extremely laggy
+     if (!m_resizeTimer.isActive()) {
+diff --git a/src/view/kateviewinternal.h b/src/view/kateviewinternal.h
+index 0bc6f2e..638d4ec 100644
+--- a/src/view/kateviewinternal.h
++++ b/src/view/kateviewinternal.h
+@@ -21,6 +21,8 @@
+ 
+ #include <QPoint>
+ #include <QPointer>
++#include <QElapsedTimer>
++#include <QPixmap>
+ #include <QTimer>
+ #include <QWidget>
+ 
+@@ -448,6 +450,39 @@ private:
+     QTimer m_dragScrollTimer;
+     QTimer m_scrollTimer;
+     QTimer m_cursorTimer;
++
++    // Empyrean: gliding caret and scrolling. The text itself always sits at its
++    // final place; only the painting runs behind it for a moment.
++public:
++    int glide() const
++    {
++        return qRound(m_glide);
++    }
++    QPoint glideGap() const // where the picture from before the scroll belongs now
++    {
++        return QPoint(0, qRound(m_glide - m_glideFrom));
++    }
++    const QPixmap &glideBorder() const
++    {
++        return m_glideBorder;
++    }
++
++private:
++    void startGlide(int viewLines);
++    void stopGlide();
++    void glideStep();
++    void startSteps();
++    void paintGlidingCaret(QPainter &paint);
++    QRect caretRect() const;
++    qreal m_glide = 0;
++    qreal m_glideFrom = 0;
++    qint64 m_paintedRevision = -1;
++    QPixmap m_glideText;
++    QPixmap m_glideBorder;
++    QPointF m_caretShown{-1, -1};
++    QPointF m_caretTarget{-1, -1};
++    QTimer m_glideTimer;
++    QElapsedTimer m_glideClock;
+     QTimer m_textHintTimer;
+ 
+     QTimer m_resizeTimer;

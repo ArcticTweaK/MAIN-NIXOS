@@ -1,11 +1,18 @@
 #include "window.h"
+#include "chooser.h"
+#include "git.h"
 #include "problems.h"
+#include "server.h"
+#include "smart.h"
 #include "terminal.h"
+#include <KActionCollection>
 #include <KConfigGroup>
+#include <KLocalizedString>
 #include <KSharedConfig>
 #include <KSyntaxHighlighting/Repository>
 #include <KTextEditor/Editor>
 #include <KTextEditor/Message>
+#include <QAbstractFileIconProvider>
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
@@ -28,7 +35,9 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyleFactory>
+#include <QStyledItemDelegate>
 #include <QTabWidget>
+#include <QToolButton>
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -53,16 +62,75 @@ static void drop(QProcess *&process, QObject *listener)
     }
 }
 
+static QIcon drawn(const QString &name)
+{
+    QFile file(u":/bar-"_s + name + u".svg"_s);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const auto svg = file.readAll().replace("width=\"24\" height=\"24\"", "width=\"72\" height=\"72\"");
+    const auto in = [&svg](const char *color) {
+        QPixmap p;
+        p.loadFromData(QByteArray(svg).replace("COLOR", color), "SVG");
+        p.setDevicePixelRatio(3);
+        return p;
+    };
+    QIcon icon(in("#6b7394"));
+    icon.addPixmap(in("#dfe5fa"), QIcon::Active);
+    icon.addPixmap(in("#dfe5fa"), QIcon::Normal, QIcon::On);
+    icon.addPixmap(in("#dfe5fa"), QIcon::Active, QIcon::On);
+    icon.addPixmap(in("#3a4060"), QIcon::Disabled);
+    return icon;
+}
+
+// Colours the names of files that Git sees as changed, like VS Code.
+class Names : public QStyledItemDelegate
+{
+public:
+    Names(QFileSystemModel *model, Git *git, QObject *parent) : QStyledItemDelegate(parent), m_model(model), m_git(git) {}
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        const auto path = m_model->filePath(index);
+        const auto &all = m_git->changes();
+        const auto at = all.lowerBound(path);
+        QColor color;
+        if (at != all.end() && at.key() == path)
+            color = at.value() == u'N' || at.value() == u'A' ? QColor(0x9e, 0xce, 0x6a) : QColor(0xfd, 0xbc, 0x4b);
+        else if (const auto in = all.lowerBound(path + u'/'); in != all.end() && in.key().startsWith(path + u'/'))
+            color = QColor(0xc9, 0xa0, 0x5a);
+        if (color.isValid())
+            for (auto role : {QPalette::Text, QPalette::HighlightedText})
+                option->palette.setColor(role, color);
+    }
+
+private:
+    QFileSystemModel *m_model;
+    Git *m_git;
+};
+
 void Window::dress(QApplication &app)
 {
+    // How the engine should behave. Written only once, so your own changes stay.
+    const auto first = [](const char *group, const char *key, const QVariant &value) {
+        auto g = settings(QString::fromLatin1(group));
+        if (!g.hasKey(key))
+            g.writeEntry(key, value);
+    };
+    first("KTextEditor View", "Word Completion Minimal Word Length", 1);
+    first("KTextEditor View", "Scroll Past End", true);
+    first("KTextEditor Renderer", "Show Indentation Lines", true);
+    first("KTextEditor Renderer", "Word Wrap Marker", true);
+    first("KTextEditor Document", "Remove Spaces", 1); // on the lines you changed
+    first("KTextEditor Document", "Newline at End of File", true);
+
     app.setStyle(QStyleFactory::create(u"Fusion"_s));
     QPalette p;
     const auto set = [&](QPalette::ColorRole role, const char *color) { p.setColor(role, QColor(QLatin1String(color))); };
-    set(QPalette::Window, "#101013");
+    set(QPalette::Window, "#16161e");
     set(QPalette::Base, "#1a1b26");
-    set(QPalette::AlternateBase, "#1c1c21");
-    set(QPalette::Button, "#25252d");
-    set(QPalette::ToolTipBase, "#25252d");
+    set(QPalette::AlternateBase, "#1c1d29");
+    set(QPalette::Button, "#262838");
+    set(QPalette::ToolTipBase, "#262838");
     for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText})
         set(role, "#e6e9ef");
     set(QPalette::Highlight, "#0060dc");
@@ -72,8 +140,7 @@ void Window::dress(QApplication &app)
     for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
         p.setColor(QPalette::Disabled, role, QColor(0x6c, 0x72, 0x80));
     app.setPalette(p);
-    if (QIcon::hasThemeIcon(u"folder"_s))
-        QIcon::setThemeName(u"Papirus-Dark"_s);
+    QIcon::setThemeName(u"Papirus-Dark"_s);
     QFile sheet(u":/style.qss"_s);
     if (sheet.open(QIODevice::ReadOnly))
         app.setStyleSheet(QString::fromUtf8(sheet.readAll()));
@@ -103,6 +170,15 @@ Window::Window()
     m_tabs->tabBar()->setExpanding(false);
     m_tabs->tabBar()->setDrawBase(false);
     m_tabs->setElideMode(Qt::ElideRight);
+    m_tabs->tabBar()->installEventFilter(this);
+    m_tabs->setIconSize({16, 16});
+    m_runButton = new QToolButton;
+    m_runButton->setObjectName(u"go"_s);
+    m_runButton->setIcon(drawn(u"run"_s));
+    m_runButton->setIconSize({20, 20});
+    m_runButton->setToolTip(u"Run (F5)"_s);
+    connect(m_runButton, &QToolButton::clicked, this, [this] { run(); });
+    m_tabs->setCornerWidget(m_runButton);
     connect(m_tabs, &QTabWidget::currentChanged, this, &Window::refresh);
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, [this](int i) {
         for (auto f : std::as_const(m_files))
@@ -124,17 +200,27 @@ Window::Window()
     m_across->setStretchFactor(1, 1);
     m_across->setCollapsible(1, false);
     for (auto s : {m_down, m_across}) {
-        s->setHandleWidth(4);
+        s->setHandleWidth(1);
         s->setChildrenCollapsible(false);
     }
     m_claude->setMinimumWidth(320);
     m_claude->hide();
     m_below->hide();
-    setCentralWidget(m_across);
+    auto whole = new QWidget;
+    auto line = new QHBoxLayout(whole);
+    line->setContentsMargins(0, 0, 0, 0);
+    line->setSpacing(0);
+    line->addWidget(bar());
+    line->addWidget(m_across, 1);
+    setCentralWidget(whole);
     m_across->setSizes({260, 900, 460});
     m_down->setSizes({600, 260});
 
     statusBar()->setSizeGripEnabled(false);
+    statusBar()->addWidget(m_branch = new QPushButton);
+    statusBar()->addWidget(m_troubles = new QPushButton);
+    connect(m_branch, &QPushButton::clicked, this, [this] { page(2); });
+    connect(m_troubles, &QPushButton::clicked, this, [this] { below(m_list); });
     statusBar()->addWidget(m_message = new QLabel, 1);
     statusBar()->addPermanentWidget(m_place = new QLabel);
     statusBar()->addPermanentWidget(m_kind = new QLabel);
@@ -146,6 +232,8 @@ Window::Window()
         if (state == Qt::ApplicationInactive) {
             saveAll();
             remember(); // logging out may not leave time for it
+        } else if (state == Qt::ApplicationActive) {
+            m_git->refresh();
         }
     });
     fillRecent();
@@ -161,11 +249,13 @@ Window::~Window()
     drop(m_searching, this);
     for (auto f : std::as_const(m_files)) {
         drop(f->checking, this);
+        detach(f);
         f->view->unregisterInlineNoteProvider(f->problems);
         delete f->problems;
         delete f->document;
         delete f;
     }
+    qDeleteAll(m_servers);
 }
 
 // ── parts of the window ─────────────────────────────────────────────────────
@@ -272,13 +362,84 @@ QWidget *Window::sidebar()
 
     m_side->addWidget(files);
     m_side->addWidget(search);
+    m_side->addWidget(m_git = new Git);
+    m_tree->setItemDelegate(new Names(m_model, m_git, m_tree));
+    connect(m_git, &Git::changed, this, [this] {
+        m_branch->setText(m_git->branch());
+        m_branch->setVisible(!m_git->branch().isEmpty());
+        m_tree->viewport()->update();
+    });
+    connect(m_git, &Git::say, this, [this](const QString &t) { m_message->setText(t); });
+    connect(m_git, &Git::diff, this, &Window::showText);
+    for (QAbstractItemView *v : std::initializer_list<QAbstractItemView *>{m_tree, m_found})
+        v->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     return m_side;
+}
+
+QWidget *Window::bar()
+{
+    auto bar = new QWidget;
+    bar->setObjectName(u"bar"_s);
+    bar->setAttribute(Qt::WA_StyledBackground);
+    bar->setFixedWidth(49);
+    auto rows = new QVBoxLayout(bar);
+    rows->setContentsMargins(0, 4, 0, 4);
+    rows->setSpacing(0);
+    const auto add = [&](const QString &icon, const QString &hint, auto act) {
+        auto b = new QToolButton;
+        b->setIcon(drawn(icon));
+        b->setIconSize({24, 24});
+        b->setFixedSize(48, 48);
+        b->setCheckable(true);
+        b->setToolTip(hint);
+        b->setAccessibleName(hint);
+        connect(b, &QToolButton::clicked, this, act);
+        rows->addWidget(b);
+        m_buttons << b;
+    };
+    add(u"files"_s, u"Files (Ctrl+Shift+E)"_s, [this] { page(0); });
+    add(u"search"_s, u"Search (Ctrl+Shift+F)"_s, [this] { page(1); });
+    add(u"git"_s, u"Git (Ctrl+Shift+G)"_s, [this] { page(2); });
+    add(u"claude"_s, u"Claude (Ctrl+Shift+A)"_s, [this] {
+        if (m_claude->isVisible())
+            m_claude->hide();
+        else
+            showClaude(false);
+        refresh();
+    });
+    rows->addStretch();
+    add(u"terminal"_s, u"Terminal (Ctrl+`)"_s, [this] { shell(); refresh(); });
+    add(u"commands"_s, u"All commands (Ctrl+Shift+P)"_s, [this] { commands(); refresh(); });
+    return bar;
+}
+
+void Window::page(int index)
+{
+    const bool same = m_side->isVisible() && m_side->currentIndex() == index;
+    m_side->setCurrentIndex(index);
+    m_side->setVisible(!same);
+    if (!same && index == 1) {
+        m_words->setFocus();
+        m_words->selectAll();
+    }
+    if (!same && index == 2)
+        m_git->refresh();
+    refresh();
+}
+
+void Window::below(QWidget *what)
+{
+    const bool same = m_below->isVisible() && m_below->currentWidget() == what;
+    m_below->setCurrentWidget(what);
+    m_below->setVisible(!same);
+    refresh();
 }
 
 QWidget *Window::bottom()
 {
     m_below = new QTabWidget;
     m_below->setDocumentMode(true);
+    m_below->setObjectName(u"below"_s);
     m_below->setMinimumHeight(120);
     m_below->tabBar()->setDrawBase(false);
     m_list = new QTreeWidget;
@@ -335,7 +496,7 @@ void Window::menus()
         menu->addAction(QString()); // an empty menu does not open
     };
     auto file = menuBar()->addMenu(u"File"_s);
-    add(file, u"Open a folder…"_s, QKeySequence(u"Ctrl+Shift+O"_s), [this] {
+    add(file, u"Open a folder…"_s, QKeySequence(u"Ctrl+K, Ctrl+O"_s), [this] {
         const auto f = QFileDialog::getExistingDirectory(this, u"Open a folder"_s, m_folder.isEmpty() ? QDir::homePath() + u"/Documents"_s : m_folder);
         if (!f.isEmpty())
             openFolder(f);
@@ -345,18 +506,35 @@ void Window::menus()
         const auto f = current();
         make(f ? QFileInfo(f->document->url().toLocalFile()).absolutePath() : m_folder, false);
     });
+    add(file, u"All commands…"_s, QKeySequence(u"Ctrl+Shift+P"_s), [this] { commands(); });
     file->addSeparator();
     // Ctrl+S belongs to the editor itself.
     file->addAction(u"Save all"_s, this, [this] { saveAll(); });
     add(file, u"Close file"_s, QKeySequence(u"Ctrl+W"_s), [this] { if (auto f = current()) closeFile(f); });
     file->addSeparator();
+    for (const int step : {1, -1})
+        add(file, step > 0 ? u"Next tab"_s : u"Previous tab"_s, QKeySequence(step > 0 ? u"Ctrl+Tab"_s : u"Ctrl+Shift+Tab"_s), [this, step] {
+            if (const int n = m_tabs->count())
+                m_tabs->setCurrentIndex((m_tabs->currentIndex() + step + n) % n);
+        });
     add(file, u"Quit"_s, QKeySequence(u"Ctrl+Q"_s), [this] { close(); });
 
     editor(menuBar()->addMenu(u"Edit"_s),
            {{u"edit_undo"_s, u"Undo"_s}, {u"edit_redo"_s, u"Redo"_s}, {{}, {}}, {u"edit_cut"_s, u"Cut"_s}, {u"edit_copy"_s, u"Copy"_s},
             {u"edit_paste"_s, u"Paste"_s}, {u"edit_select_all"_s, u"Select all"_s}, {{}, {}}, {u"edit_find"_s, u"Find"_s},
             {u"edit_replace"_s, u"Replace"_s}, {u"go_goto_line"_s, u"Go to line"_s}, {{}, {}}, {u"tools_toggle_comment"_s, u"Comment or uncomment"_s},
-            {u"tools_indent"_s, u"Indent"_s}, {u"tools_unindent"_s, u"Unindent"_s}, {{}, {}}, {u"file_save"_s, u"Save"_s}});
+            {u"tools_indent"_s, u"Indent"_s}, {u"tools_unindent"_s, u"Unindent"_s}, {{}, {}}, {u"edit_find_multicursor_next_occurrence"_s, u"Also select the next same word"_s},
+            {u"edit_find_multicursor_all_occurrences"_s, u"Select every same word"_s}, {u"move_line_up"_s, u"Move line up"_s},
+            {u"move_line_down"_s, u"Move line down"_s}, {u"delete_line"_s, u"Delete line"_s}, {{}, {}}, {u"file_save"_s, u"Save"_s}});
+
+    auto go = menuBar()->addMenu(u"Go"_s);
+    add(go, u"Back"_s, QKeySequence(u"Alt+Left"_s), [this] { back(); });
+    add(go, u"To where it is defined"_s, QKeySequence(Qt::Key_F12), [this] { definition(); });
+    add(go, u"Everywhere it is used"_s, QKeySequence(u"Shift+F12"_s), [this] { references(); });
+    add(go, u"To a class or method in this file…"_s, QKeySequence(u"Ctrl+Shift+O"_s), [this] { symbols(); });
+    go->addSeparator();
+    add(go, u"Rename everywhere…"_s, QKeySequence(Qt::Key_F2), [this] { rename(); });
+    add(go, u"Format this file"_s, QKeySequence(u"Ctrl+Shift+I"_s), [this] { format(); });
 
     auto run = menuBar()->addMenu(u"Run"_s);
     add(run, u"Run this file"_s, QKeySequence(Qt::Key_F5), [this] { this->run(); });
@@ -375,24 +553,16 @@ void Window::menus()
     });
 
     auto view = menuBar()->addMenu(u"View"_s);
-    add(view, u"Files"_s, QKeySequence(u"Ctrl+Shift+E"_s), [this] {
-        const bool same = m_side->isVisible() && m_side->currentIndex() == 0;
-        m_side->setCurrentIndex(0);
-        m_side->setVisible(!same);
-    });
+    add(view, u"Files"_s, QKeySequence(u"Ctrl+Shift+E"_s), [this] { page(0); });
     add(view, u"Search in all files"_s, QKeySequence(u"Ctrl+Shift+F"_s), [this] {
         if (auto f = current(); f && f->view->selection() && !f->view->selectionText().contains(u'\n'))
             m_words->setText(f->view->selectionText());
-        m_side->setCurrentIndex(1);
-        m_side->show();
-        m_words->setFocus();
-        m_words->selectAll();
+        m_side->hide(); // so that this never closes it
+        page(1);
     });
-    add(view, u"Problems"_s, QKeySequence(u"Ctrl+Shift+M"_s), [this] {
-        const bool same = m_below->isVisible() && m_below->currentIndex() == 0;
-        m_below->setCurrentIndex(0);
-        m_below->setVisible(!same);
-    });
+    add(view, u"Git"_s, QKeySequence(u"Ctrl+Shift+G"_s), [this] { page(2); });
+    add(view, u"Side bar"_s, QKeySequence(u"Ctrl+B"_s), [this] { page(m_side->currentIndex()); });
+    add(view, u"Problems"_s, QKeySequence(u"Ctrl+Shift+M"_s), [this] { below(m_list); });
     add(view, u"Terminal"_s, QKeySequence(u"Ctrl+`"_s), [this] { shell(); });
     view->addSeparator();
     add(view, u"Bigger text"_s, QKeySequence(u"Ctrl+="_s), [this] { zoom(1); });
@@ -405,13 +575,13 @@ void Window::menus()
         else
             showClaude(false);
     });
-    add(claude, u"Ask about this code"_s, QKeySequence(u"Ctrl+Shift+K"_s), [this] { showClaude(true); });
+    add(claude, u"Ask about this code"_s, QKeySequence(u"Alt+K"_s), [this] { showClaude(true); });
 
-    m_runButton = new QPushButton(u"Run"_s);
-    m_runButton->setObjectName(u"primary"_s);
-    m_runButton->setToolTip(u"F5"_s);
-    connect(m_runButton, &QPushButton::clicked, this, [this] { this->run(); });
-    menuBar()->setCornerWidget(m_runButton);
+    // Everything in the menus is also in the command list and beats the engine's own keys.
+    for (auto menu : menuBar()->findChildren<QMenu *>())
+        for (auto a : menu->actions())
+            if (!a->isSeparator() && !a->text().isEmpty())
+                m_actions << a;
 }
 
 // ── folders and files ───────────────────────────────────────────────────────
@@ -436,6 +606,8 @@ void Window::openFolder(const QString &path)
     m_run->end();
     m_shell->end();
     m_claude->end();
+    m_before.clear();
+    m_git->setFolder(folder);
     m_tree->setModel(m_model);
     m_tree->setRootIndex(m_model->setRootPath(folder));
     for (int i = 1; i < 4; ++i)
@@ -510,6 +682,19 @@ static void indentLike(KTextEditor::Document *d)
     d->setConfigValue(u"indent-width"_s, tabs ? 4 : width);
 }
 
+void Window::look(File *file)
+{
+    const QMap<QString, QVariant> looks{{u"line-numbers"_s, true}, {u"icon-bar"_s, true}, {u"folding-bar"_s, true}, {u"dynamic-word-wrap"_s, true},
+                                        {u"theme"_s, u"Empyrean Genesis"_s}, {u"font"_s, QFont(u"JetBrainsMonoNL Nerd Font"_s, m_size)}, {u"auto-brackets"_s, true},
+                                        {u"scrollbar-minimap"_s, false}, {u"scrollbar-preview"_s, false}};
+    const auto known = file->view->configKeys();
+    for (auto it = looks.cbegin(); it != looks.cend(); ++it)
+        if (known.contains(it.key()))
+            file->view->setConfigValue(it.key(), it.value());
+    file->view->setContextMenu(file->view->defaultContextMenu());
+    file->view->setStatusBarEnabled(false);
+}
+
 File *Window::openFile(const QString &given, int line, int column)
 {
     const QFileInfo info(given);
@@ -546,17 +731,11 @@ File *Window::openFile(const QString &given, int line, int column)
         file->pause = new QTimer(file->view);
         file->pause->setSingleShot(true);
         file->pause->setInterval(900);
-        const QMap<QString, QVariant> looks{{u"line-numbers"_s, true}, {u"icon-bar"_s, true}, {u"folding-bar"_s, true}, {u"dynamic-word-wrap"_s, true},
-                                            {u"theme"_s, u"Empyrean Genesis"_s}, {u"font"_s, QFont(u"JetBrainsMonoNL Nerd Font"_s, m_size)}, {u"auto-brackets"_s, true},
-                                            {u"scrollbar-minimap"_s, false}, {u"scrollbar-preview"_s, false}};
-        const auto known = file->view->configKeys();
-        for (auto it = looks.cbegin(); it != looks.cend(); ++it)
-            if (known.contains(it.key()))
-                file->view->setConfigValue(it.key(), it.value());
-        file->view->setContextMenu(file->view->defaultContextMenu());
-        file->view->setStatusBarEnabled(false);
+        this->look(file);
         m_files << file;
-        m_tabs->addTab(file->view, info.fileName());
+        m_tabs->addTab(file->view, m_model->iconProvider()->icon(info), info.fileName());
+        keys(file);
+        attach(file);
         connect(file->pause, &QTimer::timeout, this, [this, file] { check(file); });
         connect(file->document, &KTextEditor::Document::textChanged, this, [file] { file->pause->start(); });
         connect(file->document, &KTextEditor::Document::modifiedChanged, this, &Window::refresh);
@@ -565,6 +744,7 @@ File *Window::openFile(const QString &given, int line, int column)
             file->conflict = false;
             check(file);
             listNames();
+            m_git->refresh();
         });
         connect(file->document, &KTextEditor::Document::modifiedOnDisk, this,
                 [this, file](KTextEditor::Document *, bool, KTextEditor::Document::ModifiedOnDiskReason why) { changedOnDisk(file, why); });
@@ -618,7 +798,7 @@ void Window::changedOnDisk(File *file, KTextEditor::Document::ModifiedOnDiskReas
 void Window::saveAll()
 {
     for (auto f : std::as_const(m_files))
-        if (f->document->isModified() && !f->conflict)
+        if (f->document->isModified() && !f->conflict && f->title.isEmpty())
             f->document->documentSave();
 }
 
@@ -628,6 +808,7 @@ bool Window::closeFile(File *file)
         return false;
     m_files.removeOne(file);
     drop(file->checking, this);
+    detach(file);
     file->view->unregisterInlineNoteProvider(file->problems);
     delete file->problems;
     file->problems = nullptr;
@@ -650,7 +831,7 @@ void Window::remember()
     QStringList open;
     for (int i = 0; i < m_tabs->count(); ++i)
         for (auto f : std::as_const(m_files))
-            if (f->view == m_tabs->widget(i))
+            if (f->view == m_tabs->widget(i) && f->title.isEmpty())
                 open << f->document->url().toLocalFile();
     settings(u"Open files"_s).writeEntry(m_folder, open);
     settings(u"Last file"_s).writeEntry(m_folder, current() ? current()->document->url().toLocalFile() : QString());
@@ -677,13 +858,17 @@ void Window::refresh()
 {
     auto file = current();
     for (auto f : std::as_const(m_files))
-        m_tabs->setTabText(m_tabs->indexOf(f->view), f->document->url().fileName() + (f->document->isModified() ? u" •"_s : QString()));
+        m_tabs->setTabText(m_tabs->indexOf(f->view), !f->title.isEmpty() ? f->title : f->document->url().fileName() + (f->document->isModified() ? u" •"_s : QString()));
     const auto language = file ? Languages::find(m_languages, file->document->url().toLocalFile()) : nullptr;
     m_runButton->setEnabled(language && !language->run.isEmpty());
-    m_kind->setText(language ? language->name : file ? file->document->mode() : QString());
+    m_kind->setText(file && file->server ? file->server->language().name + (file->server->ready() ? u""_s : u" (starting…)"_s) : language ? language->name : file ? file->document->mode() : QString());
     const auto at = file ? file->view->cursorPosition() : Cursor();
-    m_place->setText(file ? u"Line %1, column %2"_s.arg(at.line() + 1).arg(at.column() + 1) : QString());
-    if (file && file->problems)
+    m_place->setText(file ? u"Ln %1, Col %2"_s.arg(at.line() + 1).arg(at.column() + 1) : QString());
+    const bool open[] = {m_side->isVisible() && m_side->currentIndex() == 0, m_side->isVisible() && m_side->currentIndex() == 1, m_side->isVisible() && m_side->currentIndex() == 2,
+                         m_claude->isVisible(), m_below->isVisible() && m_below->currentWidget() == m_shell, false};
+    for (int i = 0; i < m_buttons.size(); ++i)
+        m_buttons[i]->setChecked(open[i]);
+    if (file && file->problems && file->problems->list().size())
         m_message->setText(file->problems->at(at.line()));
     setWindowTitle(m_folder.isEmpty() ? u"Empyrean Genesis"_s : (file ? file->document->url().fileName() + u" — "_s : QString()) + QFileInfo(m_folder).fileName() + u" — Empyrean Genesis"_s);
 }
@@ -788,86 +973,26 @@ void Window::listNames()
     m_naming->start(u"rg"_s, {u"--files"_s, u"--null"_s, u"--no-messages"_s});
 }
 
-QStringList Window::rank(const QStringList &names, const QString &typed, int most)
-{
-    const auto want = typed.toLower().remove(u' ');
-    QList<QPair<int, QString>> hits;
-    for (const auto &name : names) {
-        const auto low = name.toLower();
-        const auto base = low.mid(low.lastIndexOf(u'/') + 1);
-        int score = 0;
-        if (want.isEmpty())
-            score = 1;
-        else if (base.startsWith(want))
-            score = 4000;
-        else if (base.contains(want))
-            score = 3000;
-        else if (low.contains(want))
-            score = 2000;
-        else { // letters in order, anywhere
-            int at = -1, from = 0;
-            for (const auto c : want) {
-                const int next = low.indexOf(c, at + 1);
-                if (next < 0) {
-                    from = -1;
-                    break;
-                }
-                from += next - at - 1;
-                at = next;
-            }
-            if (from < 0)
-                continue;
-            score = qMax(1, 1000 - from);
-        }
-        hits.append({-score * 1000 + int(qMin(name.size(), qsizetype(999))), name});
-    }
-    std::sort(hits.begin(), hits.end());
-    QStringList best;
-    for (const auto &h : std::as_const(hits).mid(0, most))
-        best << h.second;
-    return best;
-}
-
 void Window::quickOpen()
 {
-    if (m_folder.isEmpty())
-        return;
-    auto box = new QFrame(this, Qt::Popup);
-    box->setAttribute(Qt::WA_DeleteOnClose);
-    box->setObjectName(u"palette"_s);
-    auto rows = new QVBoxLayout(box);
-    auto field = new QLineEdit;
-    field->setPlaceholderText(u"Type part of a file name"_s);
-    auto list = new QListWidget;
-    rows->addWidget(field);
-    rows->addWidget(list);
-    list->setFocusPolicy(Qt::NoFocus);
-    const auto fill = [this, list, field] {
-        list->clear();
-        list->addItems(rank(m_names, field->text()));
-        list->setCurrentRow(0);
-    };
-    const auto choose = [this, list, box] {
-        const auto item = list->currentItem();
-        const auto name = item ? item->text() : QString();
-        box->close();
-        if (!name.isEmpty())
-            openFile(m_folder + u'/' + name);
-    };
-    connect(field, &QLineEdit::textChanged, box, fill);
-    connect(field, &QLineEdit::returnPressed, box, choose);
-    connect(list, &QListWidget::itemClicked, box, choose);
-    for (const int step : {1, -1}) {
-        auto move = new QAction(box);
-        move->setShortcut(step > 0 ? Qt::Key_Down : Qt::Key_Up);
-        connect(move, &QAction::triggered, box, [list, step] { list->setCurrentRow(qBound(0, list->currentRow() + step, list->count() - 1)); });
-        field->addAction(move);
-    }
-    fill();
-    box->resize(qMin(680, width() - 60), 420);
-    box->move(mapToGlobal(QPoint((width() - box->width()) / 2, 60)));
-    box->show();
-    field->setFocus();
+    QList<Choice> all;
+    for (const auto &n : std::as_const(m_names))
+        all.append({n, {}, [this, n] { openFile(m_folder + u'/' + n); }});
+    m_chooser = new Chooser(this, u"Go to a file"_s, all);
+}
+
+void Window::commands()
+{
+    QList<Choice> all;
+    for (auto a : std::as_const(m_actions))
+        all.append({QString(a->text()).remove(u'…'), a->shortcut().toString(QKeySequence::NativeText), [a] { a->trigger(); }});
+    if (auto f = current())
+        for (auto a : f->view->actionCollection()->actions()) {
+            const auto text = KLocalizedString::removeAcceleratorMarker(a->text());
+            if (a->isEnabled() && !a->menu() && !text.isEmpty() && std::none_of(all.cbegin(), all.cend(), [&](const Choice &c) { return c.text == text; }))
+                all.append({text, a->shortcut().toString(QKeySequence::NativeText), [a = QPointer<QAction>(a)] { if (a) a->trigger(); }});
+        }
+    m_chooser = new Chooser(this, u"Type what you want to do"_s, all);
 }
 
 void Window::searchFor(const QString &words)
@@ -924,6 +1049,8 @@ void Window::check(File *file, bool asked)
 {
     const auto path = file->document->url().toLocalFile();
     const auto language = Languages::find(m_languages, path);
+    if (file->server && file->server->ready() && !asked)
+        return; // it already tells us, and knows more
     if (!language || language->check.isEmpty() || (!language->live && !asked)) {
         if (asked)
             m_message->setText(u"There is no check for this kind of file."_s);
@@ -993,7 +1120,7 @@ void Window::check(File *file, bool asked)
 void Window::showProblems()
 {
     m_list->clear();
-    int count = 0;
+    int count = 0, errors = 0;
     for (auto f : std::as_const(m_files)) {
         if (!f->problems)
             continue;
@@ -1004,10 +1131,12 @@ void Window::showProblems()
             item->setData(0, Qt::UserRole + 1, p.line);
             item->setData(0, Qt::UserRole + 2, qMax(0, p.column));
             ++count;
+            errors += p.error;
         }
     }
     if (!count)
         new QTreeWidgetItem(m_list, {u"No problems found in the open files."_s});
+    m_troubles->setText(count ? u"%1 errors  %2 warnings"_s.arg(errors).arg(count - errors) : u"No problems"_s);
     m_below->setTabText(0, count ? u"Problems (%1)"_s.arg(count) : u"Problems"_s);
 }
 
@@ -1077,6 +1206,301 @@ void Window::showClaude(bool ask)
     about += u"#L%1-%2 "_s.arg(range.start().line() + 1).arg(range.end().line() + 1);
     // It needs a moment before it listens. You write the question and press Enter yourself.
     QTimer::singleShot(started ? 2500 : 0, m_claude, [this, about] { m_claude->type(about); });
+}
+
+// ── what the language servers know ───────────────────────────────────────────
+static bool yours(const QString &folder)
+{
+    const auto home = QDir::homePath();
+    return folder.startsWith(home + u'/') && !folder.startsWith(home + u"/Downloads"_s);
+}
+
+void Window::attach(File *file)
+{
+    const auto language = Languages::find(m_languages, file->document->url().toLocalFile());
+    if (!language || language->server.isEmpty() || m_folder.isEmpty() || m_folder == QDir::homePath())
+        return;
+    // Understanding a C# or Java project runs its build files. Never for something just downloaded.
+    if (language->project && !yours(m_folder))
+        return;
+    auto &server = m_servers[language->server];
+    if (!server) {
+        server = new Server(*language, m_folder, this);
+        connect(server, &Server::changed, this, [this, s = server] {
+            for (auto f : std::as_const(m_files))
+                if (f->server == s)
+                    drop(f->checking, this);
+            refresh();
+        });
+        connect(server, &Server::problems, this, [this](const QString &path, const QList<Problem> &list) {
+            if (auto f = of(path); f && f->server) {
+                auto here = list;
+                for (auto &p : here)
+                    p.file = path;
+                f->problems->set(here);
+                showProblems();
+                refresh();
+            }
+        });
+        connect(server, &Server::edit, this, &Window::apply);
+        connect(server, &Server::stopped, this, [this, s = server, name = language->name] {
+            for (auto f : std::as_const(m_files))
+                if (f->server == s) {
+                    delete f->smart;
+                    f->smart = nullptr;
+                    f->server = nullptr;
+                    f->pause->start(); // back to the simple check
+                }
+            m_servers.remove(m_servers.key(s));
+            s->deleteLater();
+            m_message->setText(u"Suggestions for %1 stopped working. Open the file again to restart them."_s.arg(name));
+        });
+    }
+    file->server = server;
+    server->add(file->document);
+    file->smart = new Smart(file->view, server, file->problems);
+}
+
+void Window::detach(File *file)
+{
+    delete file->smart;
+    file->smart = nullptr;
+    auto server = std::exchange(file->server, nullptr);
+    if (!server)
+        return;
+    server->remove(file->document);
+    if (std::none_of(m_files.cbegin(), m_files.cend(), [server](File *f) { return f->server == server; })) {
+        m_servers.remove(m_servers.key(server)); // nobody needs its memory now
+        delete server;
+    }
+}
+
+void Window::jump(const QJsonValue &place)
+{
+    const auto uri = QUrl(place[u"uri"].toString(place[u"targetUri"].toString()));
+    if (!uri.isLocalFile()) {
+        m_message->setText(u"That is inside a library, not in your files."_s);
+        return;
+    }
+    if (auto f = current())
+        m_before.append({f->document->url().toLocalFile(), f->view->cursorPosition()});
+    const auto at = Server::cursor((place[u"range"].isObject() ? place[u"range"] : place[u"targetSelectionRange"])[u"start"]);
+    openFile(uri.toLocalFile(), at.line(), at.column());
+}
+
+void Window::back()
+{
+    if (m_before.isEmpty())
+        return;
+    const auto [path, at] = m_before.takeLast();
+    openFile(path, at.line(), at.column());
+}
+
+// Runs what with the open file, or says why it cannot.
+static File *asks(File *file, QLabel *say)
+{
+    if (file && file->server && file->server->ready())
+        return file;
+    say->setText(file && file->server ? u"Still reading your project. Try again in a moment."_s : u"This needs language support, and this file has none."_s);
+    return nullptr;
+}
+
+void Window::definition()
+{
+    if (auto f = asks(current(), m_message))
+        f->server->ask(u"textDocument/definition"_s, f->document, f->view->cursorPosition(), [this](const QJsonValue &r) {
+            const auto place = r.isArray() ? r.toArray().at(0) : r;
+            place.isObject() ? jump(place) : m_message->setText(u"No definition found."_s);
+        });
+}
+
+void Window::references()
+{
+    auto f = asks(current(), m_message);
+    if (!f)
+        return;
+    f->server->ask(u"textDocument/references"_s, f->document, f->view->cursorPosition(), [this](const QJsonValue &r) {
+        m_found->clear();
+        QMap<QString, QTreeWidgetItem *> tops;
+        for (const auto &v : r.toArray()) {
+            const auto path = QUrl(v[u"uri"].toString()).toLocalFile();
+            auto &top = tops[path];
+            if (!top) {
+                top = new QTreeWidgetItem(m_found, {QDir(m_folder).relativeFilePath(path)});
+                top->setData(0, Qt::UserRole, path);
+                top->setExpanded(true);
+            }
+            const auto at = Server::cursor(v[u"range"][u"start"]);
+            QString text;
+            if (auto open = of(path))
+                text = open->document->line(at.line());
+            else if (QFile file(path); file.open(QIODevice::ReadOnly))
+                text = QString::fromUtf8(file.readAll().split('\n').value(at.line()));
+            auto item = new QTreeWidgetItem(top, {QString::number(at.line() + 1) + u"  "_s + text.trimmed().left(200)});
+            item->setData(0, Qt::UserRole, at.line());
+            item->setData(0, Qt::UserRole + 1, at.column());
+        }
+        m_foundNote->setText(u"Used in %1 places"_s.arg(r.toArray().size()));
+        m_side->setCurrentIndex(1);
+        m_side->show();
+        refresh();
+    }, {{u"context"_s, QJsonObject{{u"includeDeclaration"_s, true}}}});
+}
+
+void Window::rename(const QString &given)
+{
+    auto f = asks(current(), m_message);
+    if (!f)
+        return;
+    const auto at = f->view->cursorPosition();
+    const auto old = f->document->wordAt(at);
+    const auto name = given.isEmpty() ? QInputDialog::getText(this, u"Rename everywhere"_s, u"New name for “%1”"_s.arg(old), QLineEdit::Normal, old).trimmed() : given;
+    if (name.isEmpty() || name == old)
+        return;
+    f->server->ask(u"textDocument/rename"_s, f->document, at, [this](const QJsonValue &r) {
+        r.isObject() ? apply(r.toObject()) : m_message->setText(u"That cannot be renamed."_s);
+    }, {{u"newName"_s, name}});
+}
+
+static void edit(KTextEditor::Document *document, const QJsonArray &edits)
+{
+    QList<QPair<KTextEditor::Range, QString>> all;
+    for (const auto &e : edits)
+        all.append({Server::range(e[u"range"]), e[u"newText"].toString()});
+    std::stable_sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return a.first.start() > b.first.start(); });
+    KTextEditor::Document::EditingTransaction together(document);
+    for (const auto &[range, text] : std::as_const(all))
+        document->replaceText(range, text);
+}
+
+void Window::apply(const QJsonObject &change)
+{
+    QMap<QString, QJsonArray> files;
+    const auto plain = change[u"changes"].toObject();
+    for (auto it = plain.begin(); it != plain.end(); ++it)
+        files[QUrl(it.key()).toLocalFile()] = it.value().toArray();
+    for (const auto &d : change[u"documentChanges"].toArray())
+        if (d[u"edits"].isArray())
+            files[QUrl(d[u"textDocument"][u"uri"].toString()).toLocalFile()] = d[u"edits"].toArray();
+    auto before = current();
+    int count = 0;
+    for (auto it = files.cbegin(); it != files.cend(); ++it) {
+        // Only your own files, whatever the server says. They open, so you see it and can undo it.
+        if (!it.key().startsWith(m_folder + u'/'))
+            continue;
+        if (auto f = openFile(it.key())) {
+            edit(f->document, it.value());
+            count += it.value().size();
+        }
+    }
+    if (before)
+        m_tabs->setCurrentWidget(before->view);
+    m_message->setText(u"Changed %1 places in %2 files."_s.arg(count).arg(files.size()));
+}
+
+void Window::format()
+{
+    auto f = asks(current(), m_message);
+    if (!f)
+        return;
+    f->server->ask(u"textDocument/formatting"_s, f->document, KTextEditor::Cursor::invalid(), [this, document = QPointer(f->document), revision = f->document->revision()](const QJsonValue &r) {
+        if (!document || document->revision() != revision)
+            return;
+        r.isArray() ? edit(document, r.toArray()) : m_message->setText(u"This language has no formatter here."_s);
+    }, {{u"options"_s, Server::options(f->document->configValue(u"indent-width"_s).toInt(), f->document->configValue(u"replace-tabs"_s).toBool())}});
+}
+
+void Window::symbols()
+{
+    auto f = asks(current(), m_message);
+    if (!f)
+        return;
+    f->server->ask(u"textDocument/documentSymbol"_s, f->document, KTextEditor::Cursor::invalid(), [this, path = f->document->url().toLocalFile()](const QJsonValue &r) {
+        QList<Choice> all;
+        const auto walk = [&](const auto &self, const QJsonArray &list, int depth) -> void {
+            for (const auto &s : list) {
+                const auto at = Server::cursor((s[u"selectionRange"].isObject() ? s[u"selectionRange"] : s[u"location"][u"range"])[u"start"]);
+                all.append({QString(depth * 3, u' ') + s[u"name"].toString(), QString::number(at.line() + 1), [this, path, at] { openFile(path, at.line(), at.column()); }});
+                self(self, s[u"children"].toArray(), depth + 1);
+            }
+        };
+        walk(walk, r.toArray(), 0);
+        m_chooser = new Chooser(this, u"Go to a class or method"_s, all);
+    });
+}
+
+void Window::showText(const QString &title, const QString &text)
+{
+    File *file = nullptr;
+    for (auto f : std::as_const(m_files))
+        if (f->title == title)
+            file = f;
+    if (!file) {
+        file = new File;
+        file->title = title;
+        file->document = KTextEditor::Editor::instance()->createDocument(this);
+        file->view = file->document->createView(this);
+        file->problems = new Problems(file->document);
+        file->view->registerInlineNoteProvider(file->problems);
+        file->pause = new QTimer(file->view);
+        look(file);
+        m_files << file;
+        m_tabs->addTab(file->view, drawn(u"git"_s), title);
+        keys(file);
+    }
+    file->document->setReadWrite(true);
+    file->document->setText(text);
+    file->document->setModified(false);
+    file->document->setHighlightingMode(u"Diff"_s);
+    file->document->setReadWrite(false);
+    m_middle->setCurrentIndex(1);
+    m_tabs->setCurrentWidget(file->view);
+    refresh();
+}
+
+// The keys you know from VS Code. Where the window uses a key, the engine lets go of it.
+void Window::keys(File *file)
+{
+    static const QMap<QString, QString> same{
+        {u"tools_toggle_comment"_s, u"Ctrl+/"_s}, {u"edit_find_multicursor_next_occurrence"_s, u"Ctrl+D"_s}, {u"edit_find_multicursor_all_occurrences"_s, u"Ctrl+Shift+L"_s},
+        {u"delete_line"_s, u"Ctrl+Shift+K"_s}, {u"duplicateLinesDown"_s, u"Shift+Alt+Down"_s}, {u"duplicateLinesUp"_s, u"Shift+Alt+Up"_s}, {u"move_line_up"_s, u"Alt+Up"_s}, {u"move_line_down"_s, u"Alt+Down"_s}, {u"edit_create_multi_cursor_up"_s, u"Ctrl+Alt+Up"_s},
+        {u"edit_create_multi_cursor_down"_s, u"Ctrl+Alt+Down"_s}, {u"edit_replace"_s, u"Ctrl+H"_s}, {u"go_goto_line"_s, u"Ctrl+G"_s}, {u"tools_invoke_code_completion"_s, u"Ctrl+Space"_s},
+        {u"tools_indent"_s, u"Ctrl+]"_s}, {u"tools_unindent"_s, u"Ctrl+["_s}, {u"newline_below"_s, u"Ctrl+Return"_s}, {u"newline_above"_s, u"Ctrl+Shift+Return"_s},
+        {u"to_matching_bracket"_s, u"Ctrl+Shift+\\"_s}, {u"file_save"_s, u"Ctrl+S"_s}, {u"edit_undo"_s, u"Ctrl+Z"_s}, {u"edit_find"_s, u"Ctrl+F"_s}};
+    QSet<QKeySequence> taken;
+    for (auto a : std::as_const(m_actions))
+        if (!a->shortcut().isEmpty())
+            taken << a->shortcut();
+    for (const auto &k : same)
+        taken << QKeySequence(k);
+    for (auto a : file->view->actionCollection()->actions()) {
+        auto now = a->shortcuts();
+        now.removeIf([&](const QKeySequence &k) { return taken.contains(k) || (k[0].keyboardModifiers() == Qt::ControlModifier && k[0].key() == Qt::Key_K); });
+        if (same.contains(a->objectName()))
+            now.prepend(QKeySequence(same[a->objectName()]));
+        a->setShortcuts(now);
+    }
+    // Ctrl+click goes to the definition.
+    for (auto w : file->view->findChildren<QWidget *>())
+        if (w->inherits("KateViewInternal"))
+            w->installEventFilter(this);
+}
+
+bool Window::eventFilter(QObject *object, QEvent *event)
+{
+    if (event->type() == QEvent::MouseButtonRelease) {
+        const auto mouse = static_cast<QMouseEvent *>(event);
+        if (object == m_tabs->tabBar() && mouse->button() == Qt::MiddleButton) {
+            if (const int i = m_tabs->tabBar()->tabAt(mouse->pos()); i >= 0)
+                Q_EMIT m_tabs->tabCloseRequested(i);
+        } else if (object->inherits("KateViewInternal") && mouse->button() == Qt::LeftButton && mouse->modifiers() == Qt::ControlModifier) {
+            QTimer::singleShot(0, this, [this] {
+                if (auto f = current(); f && !f->view->selection())
+                    definition();
+            });
+        }
+    }
+    return QMainWindow::eventFilter(object, event);
 }
 
 void Window::zoom(int step)

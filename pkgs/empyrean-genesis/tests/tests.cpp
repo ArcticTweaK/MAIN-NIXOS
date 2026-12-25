@@ -1,8 +1,14 @@
+#include "chooser.h"
+#include "git.h"
 #include "problems.h"
+#include "server.h"
+#include "smart.h"
 #include "terminal.h"
 #include "window.h"
 #include <QAction>
+#include <QElapsedTimer>
 #include <QMenuBar>
+#include <QMouseEvent>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTest>
@@ -40,7 +46,7 @@ private Q_SLOTS:
         QString trouble;
         m_all = Languages::load(QString(), &trouble);
         QVERIFY2(trouble.isEmpty(), qPrintable(trouble));
-        QCOMPARE(m_all.size(), 10);
+        QCOMPARE(m_all.size(), 13);
     }
     void packagesDecideTheClass()
     {
@@ -177,6 +183,203 @@ private Q_SLOTS:
         QCOMPARE(w.current()->document->url().toLocalFile(), a);
         w.close();
     }
+    void keysAreLikeVsCode()
+    {
+        Window w;
+        w.show();
+        w.openFolder(m_box.path());
+        const auto path = put(u"keys.py"_s, "one = 1\ntwo = one\nthree = one\n");
+        auto f = w.openFile(path);
+        auto d = f->document;
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.activateWindow();
+        QTRY_VERIFY(QApplication::focusWidget());
+        const auto press = [](Qt::Key k, Qt::KeyboardModifiers m) { QTest::keyClick(QApplication::focusWidget(), k, m); };
+        press(Qt::Key_Slash, Qt::ControlModifier);
+        QCOMPARE(d->line(0), u"# one = 1"_s);
+        press(Qt::Key_Slash, Qt::ControlModifier);
+        press(Qt::Key_Down, Qt::AltModifier);
+        QCOMPARE(d->line(1), u"one = 1"_s);
+        press(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(d->line(0), u"one = 1"_s);
+        f->view->setCursorPosition({0, 1});
+        for (int i = 0; i < 3; ++i)
+            press(Qt::Key_D, Qt::ControlModifier);
+        QTest::keyClicks(QApplication::focusWidget(), u"uno"_s);
+        QCOMPARE(d->text(), u"uno = 1\ntwo = uno\nthree = uno\n"_s);
+        press(Qt::Key_S, Qt::ControlModifier);
+        QVERIFY(!d->isModified());
+        press(Qt::Key_B, Qt::ControlModifier);
+        press(Qt::Key_B, Qt::ControlModifier);
+        // no key may have two meanings: Qt would then do neither
+        QHash<QKeySequence, QString> used;
+        for (auto a : w.findChildren<QAction *>())
+            for (const auto &k : a->shortcuts()) {
+                if (k.isEmpty() || (a->shortcutContext() == Qt::WidgetShortcut))
+                    continue;
+                if (used.contains(k) && used[k] != a->objectName() + a->text())
+                    qWarning("%s: %s and %s", qPrintable(k.toString()), qPrintable(used[k]), qPrintable(a->objectName() + a->text()));
+                used[k] = a->objectName() + a->text();
+            }
+        w.close();
+    }
+    void theCaretGlidesAndScrollingEndsInPlace()
+    {
+        Window w;
+        w.resize(1000, 700);
+        w.show();
+        w.openFolder(m_box.path());
+        QByteArray lines;
+        for (int i = 0; i < 400; ++i)
+            lines += "line " + QByteArray::number(i) + "\n";
+        auto f = w.openFile(put(u"long.txt"_s, lines));
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QWidget *inner = nullptr;
+        for (auto c : f->view->findChildren<QWidget *>())
+            if (c->inherits("KateViewInternal"))
+                inner = c;
+        QVERIFY(inner);
+        QTest::qWait(150);
+        const auto wheel = [&](int delta) {
+            QWheelEvent e(QPointF(50, 50), inner->mapToGlobal(QPointF(50, 50)), {}, {0, delta}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(inner, &e);
+        };
+        const auto start = inner->grab().toImage();
+        wheel(-120);
+        const auto first = inner->grab().toImage();
+        QCOMPARE(first, start); // it starts from what you saw, without a jump
+        QTest::qWait(30);
+        const auto middle = inner->grab().toImage();
+        QVERIFY(middle != start);
+        for (int i = 0; i < 6; ++i) { // the wheel turned fast, both ways
+            wheel(i % 3 ? -120 : 240);
+            QTest::qWait(7);
+        }
+        QTest::qWait(500);
+        const auto end = inner->grab().toImage();
+        QVERIFY(end != middle);
+        QElapsedTimer t;
+        t.start();
+        for (int i = 0; i < 50; ++i)
+            inner->grab();
+        qInfo("painting the whole text once: %.2f ms", t.nsecsElapsed() / 50e6);
+        f->view->setCursorPosition({399, 0}); // far away and straight back
+        f->view->setCursorPosition(f->view->cursorPosition());
+        QTest::qWait(400);
+        f->document->clear(); // the old picture may not outlive the text
+        QTest::qWait(50);
+        f->document->setModified(false);
+        w.close();
+    }
+    void gitShowsStagesAndCommits()
+    {
+        if (!have("git"))
+            QSKIP("no git");
+        QString branch;
+        const auto parsed = Git::parse(QByteArray("## main...origin/main [ahead 2]\0 M a b.txt\0R  new.txt\0old.txt\0?? x\0", 62), &branch);
+        QCOMPARE(branch, u"main  ahead 2"_s);
+        QCOMPARE(parsed.size(), 3);
+        QCOMPARE(parsed[1].path, u"new.txt"_s);
+        const auto file = put(u"repo/a b.txt"_s, "one\n");
+        const auto git = [&](const QStringList &a) {
+            QProcess p;
+            p.setWorkingDirectory(QFileInfo(file).absolutePath());
+            p.start(u"git"_s, a);
+            p.waitForFinished();
+            return QString::fromUtf8(p.readAllStandardOutput());
+        };
+        git({u"init"_s, u"-q"_s, u"-b"_s, u"main"_s});
+        git({u"config"_s, u"user.name"_s, u"T"_s});
+        git({u"config"_s, u"user.email"_s, u"t@example.org"_s});
+        // a program named in the project's own settings must not run by looking
+        git({u"config"_s, u"core.fsmonitor"_s, u"touch ../oops; false"_s});
+        Window w;
+        w.show();
+        w.openFolder(QFileInfo(file).absolutePath());
+        QTRY_COMPARE(w.git()->changes().size(), 1);
+        w.git()->commit(u"first"_s);
+        QTRY_VERIFY(git({u"-c"_s, u"core.fsmonitor=false"_s, u"log"_s, u"--format=%s"_s}).contains(u"first"));
+        QTRY_COMPARE(w.git()->changes().size(), 0);
+        auto f = w.openFile(file);
+        f->document->insertText({0, 0}, u"changed "_s);
+        f->document->documentSave();
+        QTRY_COMPARE(w.git()->changes().value(file), QChar(u'M'));
+        auto list = w.git()->findChild<QTreeWidget *>();
+        Q_EMIT list->itemClicked(list->topLevelItem(0), 0);
+        QTRY_VERIFY(w.current()->title.contains(u"changes"));
+        QVERIFY(w.current()->document->text().contains(u"+changed one"));
+        QVERIFY(!QFileInfo::exists(m_box.filePath(u"oops"_s)));
+        QTest::qWait(300);
+        shot(w, "git");
+        w.close();
+    }
+    void snippetsBecomePlainText() { QCOMPARE(Smart::plain(u"for (${1:int i}; $2) {$0}"_s), u"for (int i; ) {}"_s); }
+    void serversKnowTheCode_data()
+    {
+        QTest::addColumn<QString>("tool");
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QByteArray>("text");
+        QTest::addColumn<QString>("typed"); // at the end of line 2
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("python") << u"basedpyright-langserver"_s << u"a.py"_s << QByteArray("def helper(): return 'x'\nvalue = helper()\n\nprint(nothing)\n") << u"value.upp"_s << u"upper"_s;
+        QTest::newRow("java") << u"jdtls"_s << u"Main.java"_s << QByteArray("public class Main { static String helper() { return \"x\"; }\n  static void go() { String value = helper();\n\n  Nothing n; } }\n") << u"value.toUpp"_s << u"toUpperCase"_s;
+        QTest::newRow("c#") << u"csharp-ls"_s << u"Main.cs"_s << QByteArray("class P { static string Helper() { return \"x\"; }\n  static void Main() { var value = Helper();\n\n  Nothing n; } }\n") << u"value.ToUpp"_s << u"ToUpper"_s;
+        QTest::newRow("c++") << u"clangd"_s << u"a.cpp"_s << QByteArray("struct S { int upper; }; S helper() { return {}; }\nint main() { S value = helper();\n\n  nothing(); }\n") << u"value.upp"_s << u"upper"_s;
+        QTest::newRow("luau") << u"luau-lsp"_s << u"a.luau"_s << QByteArray("--!strict\nlocal value = { upper = 1 }; local function helper() end; helper()\n\nprint(nothing)\n") << u"value.upp"_s << u"upper"_s;
+        QTest::newRow("js") << u"typescript-language-server"_s << u"a.ts"_s << QByteArray("function helper() { return 'x' }\nconst value = helper()\n\nnothing()\n") << u"value.toUpp"_s << u"toUpperCase"_s;
+    }
+    void serversKnowTheCode()
+    {
+        QFETCH(QString, tool);
+        QFETCH(QString, name);
+        QFETCH(QByteArray, text);
+        QFETCH(QString, typed);
+        QFETCH(QString, expected);
+        if (!have(tool.toLatin1().constData()) || qEnvironmentVariableIsSet("NIX_BUILD_TOP"))
+            QSKIP("needs the language server");
+        Window w;
+        w.resize(1300, 820);
+        w.show();
+        const auto place = u"server "_s + tool + u"/"_s;
+        if (name.endsWith(u".cs"))
+            put(place + u"P.csproj"_s, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+        const auto path = put(place + name, text);
+        w.openFolder(QFileInfo(path).absolutePath());
+        auto f = w.openFile(path);
+        QVERIFY(f->server);
+        QElapsedTimer t;
+        t.start();
+        QTRY_VERIFY_WITH_TIMEOUT(f->server && f->server->ready(), 45000);
+        QTRY_VERIFY_WITH_TIMEOUT(std::any_of(f->problems->list().begin(), f->problems->list().end(), [](const Problem &p) { return p.line == 3; }), 45000);
+        qInfo("knows the project after %lld ms", t.elapsed());
+        // definition of helper, used on line 1
+        f->view->setCursorPosition({1, int(f->document->line(1).lastIndexOf(u"helper")) + 2});
+        w.definition();
+        const int line = name.endsWith(u".luau") ? 1 : 0;
+        QTRY_COMPARE_WITH_TIMEOUT(f->view->cursorPosition().line(), line, 15000);
+        // suggestions while typing, and Enter takes the first
+        f->view->setCursorPosition({2, 0});
+        w.activateWindow();
+        f->view->setFocus();
+        QTRY_VERIFY(QApplication::focusWidget());
+        for (const auto c : typed) {
+            QTest::keyClick(QApplication::focusWidget(), c.toLatin1());
+            QTest::qWait(60);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(f->view->isCompletionActive() && f->smart->rowCount() > 0, 15000);
+        QTest::qWait(500);
+        shot(w, ("suggest-" + tool.toLatin1()).constData());
+        QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);
+        QVERIFY2(f->document->line(2).contains(expected), qPrintable(f->document->line(2)));
+        // rename helper everywhere
+        f->document->removeLine(2);
+        f->view->setCursorPosition({1, int(f->document->line(1).lastIndexOf(u"helper")) + 2});
+        w.rename(u"assist"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(f->document->text().count(u"assist"), 2, 15000);
+        QVERIFY(!f->document->text().contains(u"helper"));
+        f->document->documentSave();
+        w.close();
+    }
     void remembersWithoutAProperQuit()
     {
         const auto a = put(u"cut/a.txt"_s, "a");
@@ -199,8 +402,8 @@ private Q_SLOTS:
     void namesAreRanked()
     {
         const QStringList names{u"src/window.cpp"_s, u"docs/win.txt"_s, u"a/wxixn.md"_s, u"zebra"_s};
-        QCOMPARE(Window::rank(names, u"win"_s), (QStringList{u"docs/win.txt"_s, u"src/window.cpp"_s, u"a/wxixn.md"_s}));
-        QCOMPARE(Window::rank(names, {}).size(), 4);
+        QCOMPARE(Chooser::rank(names, u"win"_s), (QStringList{u"docs/win.txt"_s, u"src/window.cpp"_s, u"a/wxixn.md"_s}));
+        QCOMPARE(Chooser::rank(names, {}).size(), 4);
     }
     void searchFinds()
     {

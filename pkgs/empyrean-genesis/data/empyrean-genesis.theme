@@ -14,10 +14,10 @@
     "BackgroundColor": "#1a1b26",
     "BracketMatching": "#3a4270",
     "CodeFolding": "#414868",
-    "CurrentLine": "#1e202e",
+    "CurrentLine": "#20222f",
     "CurrentLineNumber": "#c0caf5",
     "IconBorder": "#1a1b26",
-    "IndentationLine": "#2a2d42",
+    "IndentationLine": "#262a3f",
     "LineNumbers": "#5d658a",
     "MarkBookmark": "#7799cc",
     "MarkBreakpointActive": "#db4b4b",
@@ -38,7 +38,7 @@
     "TemplatePlaceholder": "#1a1b26",
     "TemplateReadOnlyPlaceholder": "#451e1a",
     "TextSelection": "#2a4478",
-    "WordWrapMarker": "#1a1b26"
+    "WordWrapMarker": "#232536"
   },
   "text-styles": {
     "Alert": {

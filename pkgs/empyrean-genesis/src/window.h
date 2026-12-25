@@ -3,11 +3,16 @@
 #include <KTextEditor/Document>
 #include <KTextEditor/View>
 #include <QMainWindow>
+#include <QPointer>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTimer>
 
+class Chooser;
+class Git;
 class Problems;
+class Server;
+class Smart;
 class Terminal;
 class QApplication;
 class QFileSystemModel;
@@ -19,6 +24,7 @@ class QSplitter;
 class QStackedWidget;
 class QTabWidget;
 class QTreeView;
+class QToolButton;
 class QTreeWidget;
 
 // One open file.
@@ -28,6 +34,9 @@ struct File {
     Problems *problems = nullptr;
     QProcess *checking = nullptr;
     QTimer *pause = nullptr; // runs out when you stop typing
+    Server *server = nullptr; // knows the language, when there is one
+    Smart *smart = nullptr;
+    QString title; // only for a page that is not a file, such as changes from Git
     bool conflict = false; // changed on disk while it has your unsaved work
 };
 
@@ -47,18 +56,36 @@ public:
     void check(File *file, bool asked = false);
     void searchFor(const QString &words);
     void quickOpen();
+    void commands();
+    void definition();
+    void references();
+    void rename(const QString &name = {});
+    void format();
+    void symbols();
+    void apply(const QJsonObject &workspaceEdit);
+    void showText(const QString &title, const QString &text);
+    Git *git() const { return m_git; }
     void showClaude(bool ask);
     File *current() const;
     QString folder() const { return m_folder; }
     QStringList names() const { return m_names; }
-    static QStringList rank(const QStringList &names, const QString &typed, int most = 60);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
     void menus();
     QWidget *sidebar();
+    QWidget *bar();
+    void page(int index);
+    void below(QWidget *what);
+    void attach(File *file);
+    void detach(File *file);
+    void keys(File *file);
+    void look(File *file);
+    void jump(const QJsonValue &location);
+    void back();
     QWidget *welcome();
     QWidget *bottom();
     void fillRecent();
@@ -98,5 +125,12 @@ private:
     QListWidget *m_recent;
     Terminal *m_run, *m_shell, *m_claude;
     QProcess *m_searching = nullptr, *m_naming = nullptr;
-    QPushButton *m_runButton;
+    QToolButton *m_runButton;
+    Git *m_git;
+    QList<QToolButton *> m_buttons;
+    QPushButton *m_branch, *m_troubles;
+    QHash<QString, Server *> m_servers;
+    QList<QAction *> m_actions;
+    QList<QPair<QString, KTextEditor::Cursor>> m_before;
+    QPointer<Chooser> m_chooser;
 };

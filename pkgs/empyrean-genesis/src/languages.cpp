@@ -25,6 +25,10 @@ QList<Language> Languages::parse(const QByteArray &json, QString *trouble)
         l.run = o[u"run"].toString();
         l.check = o[u"check"].toString();
         l.live = o[u"live"].toBool();
+        l.id = o[u"id"].toString();
+        l.server = o[u"server"].toString();
+        l.settings = o[u"settings"].toObject();
+        l.project = o[u"project"].toBool();
         l.errors = QRegularExpression(o[u"errors"].toString(), QRegularExpression::MultilineOption);
         if (l.name.isEmpty() || l.files.isEmpty() || !l.errors.isValid()) {
             if (trouble)

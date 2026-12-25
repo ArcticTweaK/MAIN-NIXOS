@@ -2,6 +2,14 @@
   <file>languages.json</file>
   <file>style.qss</file>
   <file>empyrean-genesis.svg</file>
+  <file>bar-files.svg</file>
+  <file>bar-search.svg</file>
+  <file>bar-git.svg</file>
+  <file>bar-claude.svg</file>
+  <file>bar-problems.svg</file>
+  <file>bar-terminal.svg</file>
+  <file>bar-commands.svg</file>
+  <file>bar-run.svg</file>
   <file>close.svg</file>
   <file>close-hover.svg</file>
   <file alias="org.kde.syntax-highlighting/themes-addons/empyrean-genesis.theme">empyrean-genesis.theme</file>

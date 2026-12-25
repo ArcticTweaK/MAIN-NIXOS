@@ -14,6 +14,7 @@ public:
     explicit Problems(KTextEditor::Document *document);
     void set(const QList<Problem> &list);
     QString at(int line) const;
+    QString under(KTextEditor::Cursor place) const;
     const QList<Problem> &list() const { return m_list; }
     QList<int> inlineNotes(int line) const override;
     QSize inlineNoteSize(const KTextEditor::InlineNote &note) const override;

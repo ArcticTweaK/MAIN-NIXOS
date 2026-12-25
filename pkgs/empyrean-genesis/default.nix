@@ -7,23 +7,53 @@
   copyDesktopItems,
   bash,
   coreutils,
+  basedpyright,
+  clang-tools,
+  csharp-ls,
+  git,
+  jdt-language-server,
   luau,
+  luau-lsp,
+  nixd,
   ripgrep,
   ruff,
+  typescript-language-server,
+  vscode-langservers-extracted,
 }:
 
 let
+  # Kate's engine with a caret and scrolling that glide, as in VS Code. Only this
+  # program uses it. After a KDE update that breaks the patch: engine/README.md.
+  engine = kdePackages.ktexteditor.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ./engine/glide.patch ];
+  });
+
   # Small tools Genesis needs. Java, .NET, Node and gcc are not here: it uses the
   # ones this computer already has.
   tools = [
     bash
     coreutils
+    git
     luau
     ripgrep
     ruff
   ];
+
+  # They know what a name means: suggestions, errors, definitions. Each starts
+  # with the first file of its language and ends with the last.
+  servers = [
+    basedpyright
+    clang-tools
+    csharp-ls
+    jdt-language-server
+    luau-lsp
+    nixd
+    typescript-language-server
+    vscode-langservers-extracted
+  ];
 in
 stdenv.mkDerivation {
+  passthru = { inherit engine servers; };
   pname = "empyrean-genesis";
   version = "0.1.0";
 
@@ -46,8 +76,10 @@ stdenv.mkDerivation {
     qtbase
     qtsvg
     qtwayland
-    ktexteditor
+    engine
     kparts
+    ki18n
+    kxmlgui
     kcoreaddons
     kdbusaddons
     syntax-highlighting
@@ -66,7 +98,7 @@ stdenv.mkDerivation {
 
   # --suffix: the computer's own tools come first.
   qtWrapperArgs = [
-    "--suffix PATH : ${lib.makeBinPath tools}"
+    "--suffix PATH : ${lib.makeBinPath (tools ++ servers)}"
     "--prefix XDG_DATA_DIRS : ${placeholder "out"}/share"
   ];
 

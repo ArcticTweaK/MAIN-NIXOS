@@ -1,4 +1,5 @@
 #pragma once
+#include <QJsonObject>
 #include <QList>
 #include <QMap>
 #include <QRegularExpression>
@@ -10,6 +11,9 @@ struct Language {
     QString name;
     QStringList files;
     QString run, check;
+    QString id, server; // its name in the Language Server Protocol and the command
+    QJsonObject settings;
+    bool project = false; // the server runs the project's own build code to understand it
     bool live = false; // check while typing. Off when checking runs the project's own build code.
     QRegularExpression errors;
 };
@@ -19,6 +23,7 @@ struct Problem {
     int line = 0, column = -1; // from 0; -1 when the tool does not say
     bool error = true;
     QString text;
+    int end = -1; // last column, when known
 };
 
 namespace Languages {
