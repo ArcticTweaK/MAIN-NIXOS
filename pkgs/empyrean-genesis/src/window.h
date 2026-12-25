@@ -8,7 +8,9 @@
 #include <QTemporaryDir>
 #include <QTimer>
 
+class BarButton;
 class Chooser;
+class Explorer;
 class Git;
 class Problems;
 class Server;
@@ -114,8 +116,8 @@ private:
     int m_size = 14;
 
     QFileSystemModel *m_model;
-    QTreeView *m_tree;
-    QLabel *m_title;
+    Explorer *m_tree;
+    QToolButton *m_title;
     QTabWidget *m_tabs, *m_below;
     QStackedWidget *m_middle, *m_side;
     QSplitter *m_across, *m_down;
@@ -127,7 +129,7 @@ private:
     QProcess *m_searching = nullptr, *m_naming = nullptr;
     QToolButton *m_runButton;
     Git *m_git;
-    QList<QToolButton *> m_buttons;
+    QList<BarButton *> m_buttons;
     QPushButton *m_branch, *m_troubles;
     QHash<QString, Server *> m_servers;
     QList<QAction *> m_actions;

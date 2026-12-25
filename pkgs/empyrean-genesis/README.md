@@ -54,7 +54,8 @@ one with the same `name`. No rebuild, only a restart of the editor.
 | `src/languages.*` | commands, variables, reading errors |
 | `src/server.*`, `src/smart.*` | talks to language servers; suggestions and hover text |
 | `src/git.*`, `src/chooser.*` | the Git page; the box for commands and files |
-| `engine/glide.patch` | makes Kate's engine glide |
+| `src/explorer.*` | the file list, its icons (vscode-icons, MIT) and the bar at the left |
+| `engine/glide.patch` | makes Kate's engine glide and outline the block you are in |
 | `src/problems.*` | wavy lines and messages in the text |
 | `src/terminal.*` | one Konsole terminal |
 | `src/window.*` | the window: files, search, run, Claude |

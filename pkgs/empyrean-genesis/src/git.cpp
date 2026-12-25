@@ -16,7 +16,7 @@ Git::Git(QWidget *parent) : QWidget(parent)
 {
     auto rows = new QVBoxLayout(this);
     rows->setContentsMargins(0, 0, 0, 0);
-    auto title = new QLabel(u"Git"_s);
+    auto title = new QLabel(u"Source Control"_s);
     title->setObjectName(u"sideTitle"_s);
     rows->addWidget(title);
     auto inset = new QVBoxLayout;
@@ -120,7 +120,7 @@ void Git::refresh()
     const int turn = ++m_turn;
     if (m_root.isEmpty())
         return show({});
-    run({u"status"_s, u"--porcelain=v1"_s, u"-z"_s, u"-b"_s, u"--untracked-files=all"_s}, [this, turn](int code, const QByteArray &out, const QString &) {
+    run({u"status"_s, u"--porcelain=v1"_s, u"-z"_s, u"-b"_s, u"--untracked-files=all"_s, u"--ignored=matching"_s}, [this, turn](int code, const QByteArray &out, const QString &) {
         if (turn == m_turn && !code)
             show(out);
     });
@@ -151,18 +151,23 @@ void Git::show(const QByteArray &status)
     m_branch.clear();
     m_changes = parse(status, &m_branch);
     m_letters.clear();
+    m_ignored.clear();
+    for (const auto &c : std::as_const(m_changes))
+        if (c.staged == u'!')
+            m_ignored << m_root + u'/' + (c.path.endsWith(u'/') ? c.path.chopped(1) : c.path);
+    m_changes.removeIf([](const Change &c) { return c.staged == u'!'; });
     m_filling = true;
     m_list->clear();
     for (int i = 0; i < qMin(2000, int(m_changes.size())); ++i) {
         const auto &c = m_changes[i];
-        const auto letter = c.work == u'?' ? QChar(u'N') : c.work != u' ' ? c.work : c.staged;
+        const auto letter = c.work == u'?' ? QChar(u'U') : c.work != u' ' ? c.work : c.staged;
         m_letters[m_root + u'/' + c.path] = letter;
         auto item = new QTreeWidgetItem(m_list, {c.path, QString(letter)});
         item->setToolTip(0, c.path);
         item->setData(0, Qt::UserRole, i);
         const bool in = c.staged != u' ' && c.staged != u'?';
         item->setCheckState(0, in ? (c.work == u' ' ? Qt::Checked : Qt::PartiallyChecked) : Qt::Unchecked);
-        item->setForeground(1, QColor(letter == u'N' || letter == u'A' ? 0x9ece6a : letter == u'D' ? 0xff5c7c : 0xfdbc4b));
+        item->setForeground(1, QColor(letter == u'U' || letter == u'A' ? 0x449dab : letter == u'D' ? 0x914c54 : 0x6183bb));
     }
     m_filling = false;
     const bool here = !m_root.isEmpty();

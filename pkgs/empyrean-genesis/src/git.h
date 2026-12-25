@@ -1,5 +1,6 @@
 #pragma once
 #include <QMap>
+#include <QSet>
 #include <QWidget>
 #include <functional>
 class QLabel;
@@ -22,6 +23,8 @@ public:
     void refresh();
     QString branch() const { return m_branch; }
     const QMap<QString, QChar> &changes() const { return m_letters; } // full path and letter
+    const QSet<QString> &ignored() const { return m_ignored; }
+    int count() const { return m_changes.size(); }
     static QList<Change> parse(const QByteArray &status, QString *branch);
     void commit(const QString &message);
 
@@ -39,6 +42,7 @@ private:
     QString m_folder, m_root, m_branch;
     QList<Change> m_changes;
     QMap<QString, QChar> m_letters;
+    QSet<QString> m_ignored; // full paths that Git leaves out
     QLabel *m_head;
     QPlainTextEdit *m_message;
     QPushButton *m_commit, *m_push, *m_pull;

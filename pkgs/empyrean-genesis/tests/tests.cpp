@@ -1,4 +1,5 @@
 #include "chooser.h"
+#include "explorer.h"
 #include "git.h"
 #include "problems.h"
 #include "server.h"
@@ -7,6 +8,7 @@
 #include "window.h"
 #include <QAction>
 #include <QElapsedTimer>
+#include <QFileSystemModel>
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QProcess>
@@ -40,7 +42,9 @@ class Tests : public QObject
 private Q_SLOTS:
     void initTestCase()
     {
-        QStandardPaths::setTestModeEnabled(true);
+        // Own folders for settings. Not Qt's test mode: with it the engine ignores its settings.
+        qputenv("XDG_CONFIG_HOME", m_box.filePath(u".config"_s).toUtf8());
+        qputenv("XDG_CACHE_HOME", m_box.filePath(u".cache"_s).toUtf8());
         QCoreApplication::setApplicationName(u"genesis-tests"_s);
         Window::dress(*qApp);
         QString trouble;
@@ -269,6 +273,99 @@ private Q_SLOTS:
         f->document->clear(); // the old picture may not outlive the text
         QTest::qWait(50);
         f->document->setModified(false);
+        w.close();
+    }
+    void selectionAndBlockArePaintedRight()
+    {
+        Window w;
+        w.resize(900, 640);
+        w.show();
+        w.openFolder(m_box.path());
+        const auto inside = [](File *f) {
+            for (auto c : f->view->findChildren<QWidget *>())
+                if (c->inherits("KateViewInternal"))
+                    return c;
+            return static_cast<QWidget *>(nullptr);
+        };
+        // what the window really shows after gliding, against a fresh painting of the same
+        const auto same = [&](File *f, const char *name) {
+            const auto part = [&] { return w.screen()->grabWindow(w.winId()).toImage().copy(QRect(inside(f)->mapTo(&w, QPoint()), inside(f)->size())); };
+            QTest::qWait(250);
+            const auto shown = part();
+            inside(f)->update();
+            QTest::qWait(60);
+            shot(w, name);
+            return shown == part();
+        };
+        auto f = w.openFile(put(u"wrap.md"_s, QByteArray("(§01, §11, §14) was a machine check, not a line-by-line re-audit of the files that are listed here have\n").repeated(9)));
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.activateWindow();
+        QTRY_VERIFY(QApplication::focusWidget());
+        for (int i = 0; i < 7; ++i) {
+            QTest::keyClick(QApplication::focusWidget(), i % 3 ? Qt::Key_Down : Qt::Key_End, Qt::ShiftModifier);
+            QTest::qWait(25);
+        }
+        QVERIFY(f->view->selection());
+        QVERIFY(same(f, "selection"));
+        const auto count = [&](File *f, QColor color) {
+            const auto image = inside(f)->grab().toImage();
+            int n = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    n += image.pixelColor(x, y) == color;
+            return n;
+        };
+        f = w.openFile(put(u"block.nix"_s, "{\n  config = {\n    packages = with pkgs; [\n      libreoffice # a ] that does not count\n      obsidian\n    ];\n  };\n}\n"));
+        f->view->setCursorPosition({4, 14});
+        QVERIFY(same(f, "block"));
+        QVERIFY(count(f, 0x9a7ecc) > 100); // the third pair, as VS Code colours it
+        f->view->setCursorPosition({6, 2}); // the block outside it is taller
+        QVERIFY(same(f, "block-outer"));
+        QCOMPARE(count(f, 0x9a7ecc), 0);
+        QVERIFY(count(f, 0x68b3de) > 60);
+        f = w.openFile(put(u"block.py"_s, "def a():\n    x = 1\n\n    if x:\n        print(x)\n    return x\n\ny = 2\n"));
+        f->view->setCursorPosition({4, 10});
+        QVERIFY(same(f, "block-python"));
+        QVERIFY(count(f, 0x363b54) > 10);
+        f->view->setCursorPosition({7, 0});
+        QTest::qWait(100);
+        QCOMPARE(count(f, 0x363b54), 0);
+        w.close();
+    }
+    void theFileListIsLikeVsCode()
+    {
+        const auto &icons = FileIcons::all();
+        QVERIFY(!icons.file(u"a.nix"_s).isNull());
+        const auto look = [](const QIcon &i) { return i.pixmap(16, 16).toImage(); };
+        for (const auto &name : {u"a.nix"_s, u"A.java"_s, u"a.py"_s, u"a.cs"_s, u"a.md"_s, u"a.json"_s, u"a.luau"_s, u".gitignore"_s, u"x.sh"_s})
+            QVERIFY2(look(icons.file(name)) != look(icons.file(u"zzz"_s)), qPrintable(name));
+        QVERIFY(look(icons.folder(u"zz"_s, true)) != look(icons.folder(u"zz"_s, false)));
+        for (const auto &f : {u".gitignore"_s, u"default.nix"_s, u"README.md"_s, u"run.sh"_s, u"modules/apps/office.nix"_s, u"modules/apps/dev.nix"_s, u"modules/home/a.py"_s, u"src/Main.java"_s, u"out/x"_s, u"data.json"_s})
+            put(u"like/"_s + f, f == u".gitignore" ? "out\n" : "x\n");
+        const auto root = QFileInfo(m_box.filePath(u"like"_s)).canonicalFilePath();
+        QFile::link(root + u"/out"_s, root + u"/result"_s);
+        QProcess git;
+        git.setWorkingDirectory(root);
+        git.start(u"git"_s, {u"init"_s, u"-q"_s});
+        if (!git.waitForFinished())
+            QSKIP("no git");
+        Window w;
+        w.resize(1100, 700);
+        w.show();
+        w.openFolder(root);
+        auto tree = w.findChild<Explorer *>();
+        QTRY_VERIFY(w.git()->ignored().contains(root + u"/out"_s));
+        w.openFile(root + u"/modules/apps/office.nix"_s);
+        auto model = qobject_cast<QFileSystemModel *>(tree->model());
+        QTRY_COMPARE(model->filePath(tree->currentIndex()), root + u"/modules/apps/office.nix"_s);
+        QVERIFY(tree->isExpanded(model->index(root + u"/modules/apps"_s))); // it shows where you are
+        QTRY_VERIFY(tree->isRowHidden(model->index(root + u"/.git"_s).row(), tree->rootIndex()));
+        QTest::qWait(300);
+        shot(w, "explorer");
+        const auto home = model->index(root + u"/modules/home"_s);
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualRect(home).center());
+        QVERIFY(tree->isExpanded(home));
+        QCOMPARE(w.git()->count(), 10); // nine files and the link
         w.close();
     }
     void gitShowsStagesAndCommits()

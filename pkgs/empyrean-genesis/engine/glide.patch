@@ -67,7 +67,7 @@ index e9cc1d2..23809cc 100644
  
      KTextEditor::AnnotationModel *model = m_view->annotationModel() ? m_view->annotationModel() : m_doc->annotationModel();
 diff --git a/src/view/kateviewinternal.cpp b/src/view/kateviewinternal.cpp
-index 992f23d..25e5762 100644
+index 992f23d..39ada70 100644
 --- a/src/view/kateviewinternal.cpp
 +++ b/src/view/kateviewinternal.cpp
 @@ -56,7 +56,9 @@
@@ -122,18 +122,20 @@ index 992f23d..25e5762 100644
      if (sendMouseEventToInputContext(e)) {
          return;
      }
-@@ -3815,7 +3829,9 @@ void KateViewInternal::paintEvent(QPaintEvent *e)
+@@ -3815,7 +3829,11 @@ void KateViewInternal::paintEvent(QPaintEvent *e)
          qCDebug(LOG_KTE) << "GOT PAINT EVENT: Region" << e->region();
      }
  
 -    const QRect &unionRect = e->rect();
 +    // A glide moves everything, so then all of it is painted.
 +    const int glideY = glide();
-+    const QRect unionRect = glideY ? rect() : e->rect();
++    // Always whole rows: the engine paints the selection of wrapped lines wrongly in
++    // anything narrower.
++    const QRect unionRect = glideY ? rect() : QRect(0, e->rect().y(), width(), e->rect().height());
  
      int xStart = m_startX + unionRect.x();
      int xEnd = xStart + unionRect.width();
-@@ -3826,6 +3842,9 @@ void KateViewInternal::paintEvent(QPaintEvent *e)
+@@ -3826,6 +3844,9 @@ void KateViewInternal::paintEvent(QPaintEvent *e)
      const KTextEditor::Cursor pos = m_cursor;
  
      QPainter paint(this);
@@ -143,11 +145,12 @@ index 992f23d..25e5762 100644
  
      // save for the text animation
      paint.save();
-@@ -3896,13 +3915,126 @@ void KateViewInternal::paintEvent(QPaintEvent *e)
+@@ -3896,13 +3917,262 @@ void KateViewInternal::paintEvent(QPaintEvent *e)
      // restore for the text animation
      paint.restore();
  
 +    m_paintedRevision = doc()->revision();
++    paintBlock(paint);
 +    if (style == KTextEditor::caretStyles::Line) {
 +        paintGlidingCaret(paint);
 +    }
@@ -165,6 +168,140 @@ index 992f23d..25e5762 100644
      }
  }
  
++KateViewInternal::Block KateViewInternal::findBlock() const
++{
++    constexpr int Far = 3000; // lines to look at, so that a huge file stays quick
++    const auto isText = [this](int line, int column) {
++        const auto style = doc()->defStyleNum(line, column);
++        using T = KSyntaxHighlighting::Theme::TextStyle;
++        return style == T::Comment || style == T::String || style == T::Char || style == T::SpecialString || style == T::VerbatimString || style == T::Documentation;
++    };
++    const auto indent = [this](int line) { // -1 for an empty line
++        const int first = doc()->plainKateTextLine(line).firstChar();
++        return first < 0 ? -1 : doc()->toVirtualColumn(line, first);
++    };
++
++    // Outwards from the caret to the first pair of brackets with lines between them.
++    const QString opening = QStringLiteral("([{");
++    const QString closing = QStringLiteral(")]}");
++    int waiting[3] = {0, 0, 0};
++    Block found;
++    for (int line = m_cursor.line(); line >= qMax(0, m_cursor.line() - Far); --line) {
++        const QString text = doc()->line(line);
++        for (int i = (line == m_cursor.line() ? qMin(m_cursor.column(), int(text.size())) : int(text.size())) - 1; i >= 0; --i) {
++            const int shut = closing.indexOf(text[i]);
++            const int open = shut < 0 ? opening.indexOf(text[i]) : -1;
++            if ((shut < 0 && open < 0) || isText(line, i)) {
++                continue;
++            }
++            if (shut >= 0) {
++                ++waiting[shut];
++            } else if (waiting[open] > 0) {
++                --waiting[open];
++            } else {
++                if (found.open.isValid()) {
++                    ++found.depth; // one more around it
++                    continue;
++                }
++                const auto end = doc()->findMatchingBracket(KTextEditor::Cursor(line, i), Far).end();
++                if (end.isValid() && end.line() > line && end >= m_cursor.toCursor()) {
++                    found = {{line, i}, end, line, end.line() - 1, qMax(0, qMin(indent(line), indent(end.line()))), 1};
++                }
++            }
++        }
++    }
++
++    if (found.open.isValid()) {
++        return found;
++    }
++
++    // No brackets, as in Python: the lines that stand further in than the one above them.
++    int here = m_cursor.line();
++    while (here > 0 && indent(here) < 0) {
++        --here;
++    }
++    const int depth = indent(here);
++    int first = here - 1;
++    while (first >= qMax(0, here - Far) && (indent(first) < 0 || indent(first) >= depth)) {
++        --first;
++    }
++    if (depth <= 0 || first < 0 || indent(first) < 0 || indent(first) >= depth) {
++        return {};
++    }
++    const int column = indent(first);
++    int last = here;
++    for (int line = here + 1; line < qMin(doc()->lines(), here + Far); ++line) {
++        const int d = indent(line);
++        if (d >= 0 && d <= column) {
++            break;
++        }
++        if (d >= 0) {
++            last = line;
++        }
++    }
++    return {KTextEditor::Cursor::invalid(), KTextEditor::Cursor::invalid(), first, last, column, 0};
++}
++
++void KateViewInternal::paintBlock(QPainter &paint)
++{
++    if (m_blockCursor != m_cursor.toCursor() || m_blockRevision != doc()->revision()) {
++        m_blockCursor = m_cursor.toCursor();
++        m_blockRevision = doc()->revision();
++        const Block now = findBlock();
++        if (now != m_block) {
++            m_block = now;
++            update(); // the old outline may be anywhere
++        }
++    }
++    if (m_block.first < 0 || !renderer()->showIndentLines()) {
++        return;
++    }
++    const int h = renderer()->lineHeight();
++    const int x = qRound(m_block.column * renderer()->spaceWidth()) - m_startX;
++    const int width = qMax(1, qRound(renderer()->spaceWidth()));
++    const bool brackets = m_block.open.isValid();
++    // With its bracket first on the line, the outline ends above it, else it runs on to it.
++    const bool under = brackets && doc()->toVirtualColumn(m_block.close) > m_block.column;
++    paint.save();
++    paint.setRenderHint(QPainter::Antialiasing, false);
++    // Tokyo Night's colours for nested brackets, and its line for indented blocks.
++    static const QColor levels[] = {QColor(0x69, 0x8c, 0xd6), QColor(0x68, 0xb3, 0xde), QColor(0x9a, 0x7e, 0xcc), QColor(0x25, 0xaa, 0xc2), QColor(0x80, 0xa8, 0x56), QColor(0xc4, 0x9a, 0x5a)};
++    paint.setPen(QPen(m_block.depth ? levels[(m_block.depth - 1) % 6] : QColor(0x36, 0x3b, 0x54), 1));
++    for (int z = 0; z < cache()->viewCacheLineCount(); ++z) {
++        const KateTextLayout &row = cache()->viewLine(z);
++        const int line = row.line();
++        if (line <= m_block.first || line > (under ? m_block.close.line() : m_block.last)) {
++            continue;
++        }
++        // Text that stands further out than its block is not struck through.
++        const int first = doc()->plainKateTextLine(line).firstChar();
++        if (first >= 0 && doc()->toVirtualColumn(line, first) < m_block.column) {
++            continue;
++        }
++        if (first >= 0 && doc()->toVirtualColumn(line, first) == m_block.column && line != m_block.close.line()) {
++            continue;
++        }
++        paint.drawLine(x, z * h, x, z * h + h - 1);
++    }
++    if (brackets) {
++        const QPoint open = cursorToCoordinate(m_block.open, true, false);
++        const QPoint close = cursorToCoordinate(m_block.close, true, false);
++        if (open.y() >= 0 && open.x() > x) {
++            paint.drawLine(x, open.y() + h - 1, open.x() + width, open.y() + h - 1);
++        }
++        if (under && close.y() >= 0) {
++            paint.drawLine(x, close.y() + h - 1, close.x() + width, close.y() + h - 1);
++        }
++        paint.setPen(QColor(0x42, 0x46, 0x5d));
++        for (const QPoint &at : {open, close}) {
++            if (at.y() >= 0) {
++                paint.drawRect(at.x(), at.y(), width, h - 1);
++            }
++        }
++    }
++    paint.restore();
++}
++
 +void KateViewInternal::startSteps()
 +{
 +    if (!m_glideTimer.isActive()) {
@@ -228,7 +365,8 @@ index 992f23d..25e5762 100644
 +            m_caretShown += left * (1 - std::exp(-ms / 24.0));
 +            more = true;
 +        }
-+        update(old | caretRect());
++        const QRect both = old | caretRect();
++        update(0, both.y(), width(), both.height());
 +    }
 +    if (!more) {
 +        m_glideTimer.stop();
@@ -271,7 +409,7 @@ index 992f23d..25e5762 100644
      // so doing a resize on every event can make it extremely laggy
      if (!m_resizeTimer.isActive()) {
 diff --git a/src/view/kateviewinternal.h b/src/view/kateviewinternal.h
-index 0bc6f2e..638d4ec 100644
+index 0bc6f2e..5561bd4 100644
 --- a/src/view/kateviewinternal.h
 +++ b/src/view/kateviewinternal.h
 @@ -21,6 +21,8 @@
@@ -283,7 +421,7 @@ index 0bc6f2e..638d4ec 100644
  #include <QTimer>
  #include <QWidget>
  
-@@ -448,6 +450,39 @@ private:
+@@ -448,6 +450,54 @@ private:
      QTimer m_dragScrollTimer;
      QTimer m_scrollTimer;
      QTimer m_cursorTimer;
@@ -314,6 +452,21 @@ index 0bc6f2e..638d4ec 100644
 +    qreal m_glide = 0;
 +    qreal m_glideFrom = 0;
 +    qint64 m_paintedRevision = -1;
++    // The block around the caret, outlined as in VS Code.
++    struct Block {
++        KTextEditor::Cursor open = KTextEditor::Cursor::invalid(); // the brackets, when it has them
++        KTextEditor::Cursor close = KTextEditor::Cursor::invalid();
++        int first = -1; // the line that starts it and the last line inside it
++        int last = -1;
++        int column = 0;
++        int depth = 0; // how many pairs it is inside of, counting itself
++        bool operator==(const Block &) const = default;
++    };
++    Block findBlock() const;
++    void paintBlock(QPainter &paint);
++    Block m_block;
++    KTextEditor::Cursor m_blockCursor = KTextEditor::Cursor::invalid();
++    qint64 m_blockRevision = -1;
 +    QPixmap m_glideText;
 +    QPixmap m_glideBorder;
 +    QPointF m_caretShown{-1, -1};

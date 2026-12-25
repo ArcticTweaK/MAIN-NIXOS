@@ -1,5 +1,6 @@
 #include "window.h"
 #include "chooser.h"
+#include "explorer.h"
 #include "git.h"
 #include "problems.h"
 #include "server.h"
@@ -29,14 +30,12 @@
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
-#include <QMimeDatabase>
 #include <QPushButton>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyleFactory>
-#include <QStyledItemDelegate>
 #include <QTabWidget>
 #include <QToolButton>
 #include <QTreeView>
@@ -63,7 +62,7 @@ static void drop(QProcess *&process, QObject *listener)
     }
 }
 
-static QIcon drawn(const QString &name, const char *quiet = "#6b7394")
+static QIcon drawn(const QString &name, const char *quiet = "#4a4e68")
 {
     QFile file(u":/bar-"_s + name + u".svg"_s);
     if (!file.open(QIODevice::ReadOnly))
@@ -76,55 +75,12 @@ static QIcon drawn(const QString &name, const char *quiet = "#6b7394")
         return p;
     };
     QIcon icon(in(quiet));
-    icon.addPixmap(in("#dfe5fa"), QIcon::Active);
-    icon.addPixmap(in("#dfe5fa"), QIcon::Normal, QIcon::On);
-    icon.addPixmap(in("#dfe5fa"), QIcon::Active, QIcon::On);
+    icon.addPixmap(in("#a9b1d6"), QIcon::Active);
+    icon.addPixmap(in("#a9b1d6"), QIcon::Normal, QIcon::On);
+    icon.addPixmap(in("#a9b1d6"), QIcon::Active, QIcon::On);
     icon.addPixmap(in("#3a4060"), QIcon::Disabled);
     return icon;
 }
-
-// Icons by kind of file, from the icon theme.
-class Icons : public QAbstractFileIconProvider
-{
-public:
-    QIcon icon(IconType type) const override { return QIcon::fromTheme(type == Folder ? u"folder"_s : u"text-x-generic"_s); }
-    QIcon icon(const QFileInfo &file) const override
-    {
-        if (file.isDir())
-            return icon(Folder);
-        const auto type = m_types.mimeTypeForFile(file, QMimeDatabase::MatchExtension); // by name only: no reading
-        return QIcon::fromTheme(type.iconName(), QIcon::fromTheme(type.genericIconName(), icon(File)));
-    }
-
-private:
-    QMimeDatabase m_types;
-};
-
-// Colours the names of files that Git sees as changed, like VS Code.
-class Names : public QStyledItemDelegate
-{
-public:
-    Names(QFileSystemModel *model, Git *git, QObject *parent) : QStyledItemDelegate(parent), m_model(model), m_git(git) {}
-    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
-    {
-        QStyledItemDelegate::initStyleOption(option, index);
-        const auto path = m_model->filePath(index);
-        const auto &all = m_git->changes();
-        const auto at = all.lowerBound(path);
-        QColor color;
-        if (at != all.end() && at.key() == path)
-            color = at.value() == u'N' || at.value() == u'A' ? QColor(0x9e, 0xce, 0x6a) : QColor(0xfd, 0xbc, 0x4b);
-        else if (const auto in = all.lowerBound(path + u'/'); in != all.end() && in.key().startsWith(path + u'/'))
-            color = QColor(0xc9, 0xa0, 0x5a);
-        if (color.isValid())
-            for (auto role : {QPalette::Text, QPalette::HighlightedText})
-                option->palette.setColor(role, color);
-    }
-
-private:
-    QFileSystemModel *m_model;
-    Git *m_git;
-};
 
 void Window::dress(QApplication &app)
 {
@@ -197,7 +153,11 @@ Window::Window()
     m_runButton->setToolTip(u"Run (F5)"_s);
     connect(m_runButton, &QToolButton::clicked, this, [this] { run(); });
     m_tabs->setCornerWidget(m_runButton);
-    connect(m_tabs, &QTabWidget::currentChanged, this, &Window::refresh);
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
+        refresh();
+        if (auto f = current(); f && f->title.isEmpty())
+            m_tree->reveal(f->document->url().toLocalFile());
+    });
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, [this](int i) {
         for (auto f : std::as_const(m_files))
             if (f->view == m_tabs->widget(i)) {
@@ -332,20 +292,43 @@ QWidget *Window::sidebar()
     auto box = new QVBoxLayout(files);
     box->setContentsMargins(0, 0, 0, 0);
     box->setSpacing(0);
-    box->addWidget(m_title = new QLabel(u"No folder open"_s));
-    m_title->setObjectName(u"sideTitle"_s);
+    auto top = new QHBoxLayout;
+    top->setContentsMargins(0, 0, 8, 0);
+    auto heading1 = new QLabel(u"Explorer"_s);
+    heading1->setObjectName(u"sideTitle"_s);
+    top->addWidget(heading1, 1);
+    auto more = new QToolButton;
+    more->setObjectName(u"more"_s);
+    more->setText(u"⋯"_s);
+    more->setToolTip(u"New file, new folder, close all folders"_s);
+    more->setPopupMode(QToolButton::InstantPopup);
+    auto menu = new QMenu(more);
+    menu->addAction(u"New file…"_s, this, [this] { make(m_folder, false); });
+    menu->addAction(u"New folder…"_s, this, [this] { make(m_folder, true); });
+    menu->addAction(u"Close all folders"_s, this, [this] { m_tree->collapseAll(); });
+    more->setMenu(menu);
+    top->addWidget(more);
+    box->addLayout(top);
+    box->addWidget(m_title = new QToolButton);
+    m_title->setObjectName(u"root"_s);
+    m_title->setText(u"No folder open"_s);
+    m_title->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_title->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_title->setIconSize({16, 16});
+    m_git = new Git;
     m_model = new QFileSystemModel(this);
-    static Icons icons;
-    m_model->setIconProvider(&icons);
+    m_model->setIconProvider(&FileIcons::all());
     m_model->setReadOnly(true);
-    m_model->setFilter(QDir::AllEntries | QDir::NoDotAndDotDot);
-    box->addWidget(m_tree = new QTreeView);
-    m_tree->setHeaderHidden(true);
-    m_tree->setAnimated(false);
-    m_tree->setIndentation(16);
-    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_model->setFilter(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    box->addWidget(m_tree = new Explorer(m_model, m_git), 1);
     m_tree->setVisible(false);
     box->addStretch();
+    connect(m_title, &QToolButton::clicked, this, [this] {
+        if (m_folder.isEmpty())
+            return;
+        m_tree->setVisible(m_tree->isHidden());
+        m_title->setIcon(drawn(m_tree->isHidden() ? u"shut"_s : u"open"_s, "#a9b1d6"));
+    });
     connect(m_tree, &QTreeView::customContextMenuRequested, this, &Window::treeMenu);
     const auto open = [this](const QModelIndex &i) {
         if (!m_model->isDir(i))
@@ -357,7 +340,7 @@ QWidget *Window::sidebar()
     auto search = new QWidget;
     auto rows = new QVBoxLayout(search);
     rows->setContentsMargins(0, 0, 0, 0);
-    auto heading = new QLabel(u"Search in all files"_s);
+    auto heading = new QLabel(u"Search"_s);
     heading->setObjectName(u"sideTitle"_s);
     rows->addWidget(heading);
     auto inset = new QVBoxLayout;
@@ -382,17 +365,16 @@ QWidget *Window::sidebar()
 
     m_side->addWidget(files);
     m_side->addWidget(search);
-    m_side->addWidget(m_git = new Git);
-    m_tree->setItemDelegate(new Names(m_model, m_git, m_tree));
+    m_side->addWidget(m_git);
     connect(m_git, &Git::changed, this, [this] {
         m_branch->setText(m_git->branch());
         m_branch->setVisible(!m_git->branch().isEmpty());
         m_tree->viewport()->update();
+        m_buttons[2]->setNumber(m_git->count());
     });
     connect(m_git, &Git::say, this, [this](const QString &t) { m_message->setText(t); });
     connect(m_git, &Git::diff, this, &Window::showText);
-    for (QAbstractItemView *v : std::initializer_list<QAbstractItemView *>{m_tree, m_found})
-        v->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_found->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     return m_side;
 }
 
@@ -405,8 +387,8 @@ QWidget *Window::bar()
     auto rows = new QVBoxLayout(bar);
     rows->setContentsMargins(0, 4, 0, 4);
     rows->setSpacing(0);
-    const auto add = [&](const QString &icon, const QString &hint, auto act) {
-        auto b = new QToolButton;
+    const auto add = [&](const QString &icon, const QString &hint, auto act, bool page = false) {
+        auto b = new BarButton(page);
         b->setIcon(drawn(icon));
         b->setIconSize({24, 24});
         b->setFixedSize(48, 48);
@@ -417,9 +399,9 @@ QWidget *Window::bar()
         rows->addWidget(b);
         m_buttons << b;
     };
-    add(u"files"_s, u"Files (Ctrl+Shift+E)"_s, [this] { page(0); });
-    add(u"search"_s, u"Search (Ctrl+Shift+F)"_s, [this] { page(1); });
-    add(u"git"_s, u"Git (Ctrl+Shift+G)"_s, [this] { page(2); });
+    add(u"files"_s, u"Files (Ctrl+Shift+E)"_s, [this] { page(0); }, true);
+    add(u"search"_s, u"Search (Ctrl+Shift+F)"_s, [this] { page(1); }, true);
+    add(u"git"_s, u"Git (Ctrl+Shift+G)"_s, [this] { page(2); }, true);
     add(u"claude"_s, u"Claude (Ctrl+Shift+A)"_s, [this] {
         if (m_claude->isVisible())
             m_claude->hide();
@@ -628,11 +610,9 @@ void Window::openFolder(const QString &path)
     m_claude->end();
     m_before.clear();
     m_git->setFolder(folder);
-    m_tree->setModel(m_model);
-    m_tree->setRootIndex(m_model->setRootPath(folder));
-    for (int i = 1; i < 4; ++i)
-        m_tree->hideColumn(i);
+    m_tree->setFolder(folder);
     m_tree->show();
+    m_title->setIcon(drawn(u"open"_s, "#a9b1d6"));
     m_title->setText(QFileInfo(folder).fileName());
     m_title->setToolTip(folder);
     m_found->clear();
@@ -704,7 +684,10 @@ static void indentLike(KTextEditor::Document *d)
 
 void Window::look(File *file)
 {
-    const QMap<QString, QVariant> looks{{u"line-numbers"_s, true}, {u"icon-bar"_s, true}, {u"folding-bar"_s, true}, {u"dynamic-word-wrap"_s, true},
+    // Text wraps, code does not, as in your VS Code. Edit > commands: "dynamic word wrap" turns it over.
+    static const QStringList texts{u"md"_s, u"markdown"_s, u"txt"_s, u""_s};
+    const bool prose = file->title.isEmpty() && texts.contains(QFileInfo(file->document->url().toLocalFile()).suffix().toLower());
+    const QMap<QString, QVariant> looks{{u"line-numbers"_s, true}, {u"icon-bar"_s, true}, {u"folding-bar"_s, true}, {u"dynamic-word-wrap"_s, prose},
                                         {u"theme"_s, u"Empyrean Code Editor"_s}, {u"font"_s, QFont(u"JetBrainsMonoNL Nerd Font"_s, m_size)}, {u"auto-brackets"_s, true},
                                         {u"scrollbar-minimap"_s, false}, {u"scrollbar-preview"_s, false}};
     const auto known = file->view->configKeys();
@@ -753,7 +736,7 @@ File *Window::openFile(const QString &given, int line, int column)
         file->pause->setInterval(900);
         this->look(file);
         m_files << file;
-        m_tabs->addTab(file->view, m_model->iconProvider()->icon(info), info.fileName());
+        m_tabs->addTab(file->view, FileIcons::all().file(info.fileName()), info.fileName());
         keys(file);
         attach(file);
         connect(file->pause, &QTimer::timeout, this, [this, file] { check(file); });

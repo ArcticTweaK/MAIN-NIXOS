@@ -20,6 +20,7 @@
   ripgrep,
   ruff,
   typescript-language-server,
+  vscode-extensions,
   vscode-langservers-extracted,
 }:
 
@@ -101,12 +102,17 @@ stdenv.mkDerivation {
     konsole # the terminal inside the window
   ];
 
+  # The file icons of VS Code's most used icon set (MIT).
+  cmakeFlags = [
+    "-DGENESIS_ICONS=${vscode-extensions.vscode-icons-team.vscode-icons}/share/vscode/extensions/vscode-icons-team.vscode-icons"
+  ];
+
   doCheck = true;
   nativeCheckInputs = tools;
   checkPhase = ''
     runHook preCheck
     export HOME=$TMPDIR QT_QPA_PLATFORM=offscreen
-    export QT_PLUGIN_PATH=${kdePackages.qtbase}/${kdePackages.qtbase.qtPluginPrefix}
+    export QT_PLUGIN_PATH=${kdePackages.qtbase}/${kdePackages.qtbase.qtPluginPrefix}:${kdePackages.qtsvg}/${kdePackages.qtbase.qtPluginPrefix}
     ./genesis-tests
     runHook postCheck
   '';

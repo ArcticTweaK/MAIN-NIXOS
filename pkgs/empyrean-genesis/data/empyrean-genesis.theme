@@ -12,13 +12,13 @@
   },
   "editor-colors": {
     "BackgroundColor": "#1a1b26",
-    "BracketMatching": "#3a4270",
+    "BracketMatching": "#2b2f41",
     "CodeFolding": "#414868",
-    "CurrentLine": "#20222f",
-    "CurrentLineNumber": "#c0caf5",
+    "CurrentLine": "#1e202e",
+    "CurrentLineNumber": "#787c99",
     "IconBorder": "#1a1b26",
-    "IndentationLine": "#262a3f",
-    "LineNumbers": "#5d658a",
+    "IndentationLine": "#232433",
+    "LineNumbers": "#363b54",
     "MarkBookmark": "#7799cc",
     "MarkBreakpointActive": "#db4b4b",
     "MarkBreakpointDisabled": "#414761",
@@ -37,8 +37,8 @@
     "TemplateFocusedPlaceholder": "#24283b",
     "TemplatePlaceholder": "#1a1b26",
     "TemplateReadOnlyPlaceholder": "#451e1a",
-    "TextSelection": "#2a4478",
-    "WordWrapMarker": "#232536"
+    "TextSelection": "#2b2f41",
+    "WordWrapMarker": "#232433"
   },
   "text-styles": {
     "Alert": {
@@ -69,7 +69,7 @@
     },
     "Comment": {
       "selected-text-color": "#565f89",
-      "text-color": "#7d87b0"
+      "text-color": "#51597d"
     },
     "CommentVar": {
       "selected-text-color": "#bb9af7",

@@ -3,6 +3,8 @@
   <file>style.qss</file>
   <file>empyrean-genesis.svg</file>
   <file>bar-files.svg</file>
+  <file>bar-open.svg</file>
+  <file>bar-shut.svg</file>
   <file>bar-search.svg</file>
   <file>bar-git.svg</file>
   <file>bar-claude.svg</file>
