@@ -66,6 +66,11 @@ def helper():
     return os.environ.get("EMPYREAN_CONTROL_HELPER", "")
 
 
+def grammar():
+    """The compiled Nix grammar. Baked in by the Nix package; set it yourself when running from source."""
+    return os.environ["EMPYREAN_CONTROL_GRAMMAR"]
+
+
 def user_plugins():
     base = os.environ.get("XDG_CONFIG_HOME") or HOME / ".config"
     return _env("PLUGINS", Path(base) / "empyrean-control" / "plugins")

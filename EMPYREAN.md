@@ -213,7 +213,7 @@ machine:
 
 entrypoint:     sudo nixos-rebuild switch --flake ~/nixos-config#arctic
 alias:          manage    →  bash ~/nixos-config/nix-manage.sh
-control center: Empyrean NixOS Control (pkgs/empyrean-nixos-control), §12.18
+control center: Empyrean Singularity (pkgs/empyrean-nixos-control), §12.18
 backups:        restic → Proton Drive, daily, off until `empyrean-backup setup`
 check:          nix flake check          # builds system.build.toplevel
 manifest:       hosts/arctic/default.nix # the ONLY file you normally edit
@@ -506,7 +506,7 @@ modules/nixos/              SYSTEM level — one machine, all users.
     libvirt.nix             libvirtd + virt-manager
   apps/
     default.nix             control flatpak browsers dev media office utilities RE
-    control.nix             Empyrean NixOS Control: app, engine unit, polkit rule
+    control.nix             Empyrean Singularity: app, engine unit, polkit rule
     flatpak.nix             declarative Flatpak (Sober/Roblox is the reason)
     browsers.nix            Brave, Tor Browser, Ladybird
     dev.nix                 kitty, claude-code, claude-monitor, gh, devtoolbox, nixd, VS Code,
@@ -978,7 +978,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 
 | Option | File | Type | Default | arctic |
 |---|---|---|---|---|
-| `apps.control.enable` | control.nix | bool | false | **true** (2026-12-24) — Empyrean NixOS Control |
+| `apps.control.enable` | control.nix | bool | false | **true** (2026-12-24) — Empyrean Singularity |
 | `apps.control.passwordlessCleanup` | control.nix | bool | false | **true** (2026-12-24) — no password for cleanup in the app |
 | `apps.browsers.enable` | browsers.nix | bool | false | **true** |
 | `apps.browsers.brave` | browsers.nix | bool | **true** | — |
@@ -1755,7 +1755,7 @@ outside the flake. The Roblox play VM
 
 ### 12.18 `arctic.apps` — `apps/`
 
-**`apps.control` — Empyrean NixOS Control** (2026-12-24). The desktop successor
+**`apps.control` — Empyrean Singularity** (2026-12-24). The desktop successor
 to `nix-manage.sh`: live stats and 90 days of history, health checks, build /
 review / apply, generations, the Blueprint (this whole config as an editable map), storage, backups,
 security, sandbox and gaming pages, and pages of your own. Design, safety rules
@@ -2354,7 +2354,7 @@ deduplication happens as paths are added.
 | `5353/udp` | resolved MulticastDNS | resolved binds it, but the firewall does **not** open it — outbound mDNS queries and LocalSend's own UDP 53317 discovery work; unsolicited inbound mDNS is dropped |
 | `/run/podman/podman.sock` | Docker-compatible unix socket | local, `dockerCompat` |
 | `/run/libvirt/*` | libvirt sockets | local, `libvirtd` group |
-| `$XDG_RUNTIME_DIR/empyrean-control/engine.sock` | Empyrean NixOS Control's engine, a unix socket | the primary user only (mode 0600 in a 0700 folder) |
+| `$XDG_RUNTIME_DIR/empyrean-control/engine.sock` | Empyrean Singularity's engine, a unix socket | the primary user only (mode 0600 in a 0700 folder) |
 
 **Nothing else listens system-wide.** There is no sshd; there is nothing to
 jail, which is why fail2ban is absent (§25).
@@ -3587,7 +3587,7 @@ generation off the end.
 
 ### 24.1 `nix-manage.sh` (alias: `manage`)
 
-Since 2026-12-24 Empyrean NixOS Control (§12.18) does all of this from the
+Since 2026-12-24 Empyrean Singularity (§12.18) does all of this from the
 desktop. The script stays, because it also works from a console when the desktop
 does not start. The app registers new files with `git add --intent-to-add`
 instead of staging everything, so what you staged yourself stays as it was.
@@ -4169,7 +4169,7 @@ a useful proxy for where the complexity is.
 | 68 | `modules/nixos/gaming/peripherals.nix` | Wooting, Logitech, Pico |
 | 67 | `modules/nixos/gaming/performance.nix` | gamescope, gamemode, nofile |
 | 87 | `modules/home/shell/fish.nix` | fish, aliases, sessionPath |
-| 64 | `modules/nixos/apps/control.nix` | Empyrean NixOS Control (added 2026-12-24) |
+| 64 | `modules/nixos/apps/control.nix` | Empyrean Singularity (added 2026-12-24) |
 | 63 | `modules/home/dev/ssh.nix` | hardened ssh client |
 | 58 | `modules/nixos/core/hardware.nix` | i2c, MTP, AppImage, nix-ld, android udev |
 | 57 | `pkgs/sweet-ambar-blue/default.nix` | vendored Plasma style + Aurorae + colours |

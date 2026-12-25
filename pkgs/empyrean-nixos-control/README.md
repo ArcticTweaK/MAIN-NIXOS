@@ -1,4 +1,7 @@
-# Empyrean NixOS Control
+# Empyrean Singularity
+
+Called Empyrean NixOS Control until 2026-12-25. Package, command, service and
+data folder keep the old names, so nothing you have is lost.
 
 The desktop app that shows, changes and looks after this computer. It does what
 `manage` does, plus live stats, history, health checks, the Blueprint (the whole
@@ -187,6 +190,7 @@ Set these first, or a test engine shares the real one's socket and history:
 | Variable | Replaces |
 |---|---|
 | `EMPYREAN_CONTROL_DATA` | `~/.local/share/empyrean-control` |
+| `EMPYREAN_CONTROL_GRAMMAR` | required from source: `$(nix eval --raw .#empyrean-nixos-control.grammar)` |
 | `EMPYREAN_CONTROL_RUNTIME` | `$XDG_RUNTIME_DIR/empyrean-control` |
 | `EMPYREAN_CONTROL_PLUGINS` | `~/.config/empyrean-control/plugins` |
 | `EMPYREAN_CONTROL_FLAKE` / `_HOST` | the config folder / the host name |

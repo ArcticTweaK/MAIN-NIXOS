@@ -102,6 +102,7 @@
           "tor" # <- services.tor.enable
           "wireshark" # <- programs.wireshark.enable
           "ydotool" # <- programs.ydotool.enable
+          "gamemode" # <- programs.gamemode.enable; without it polkit refuses its CPU tuning
           "kvm"
           "libvirtd" # root-equivalent: can pass through arbitrary host devices
 
@@ -558,7 +559,7 @@
 
     # ── Applications ────────────────────────────────────────────────────────
     apps = {
-      # Empyrean NixOS Control, added 2026-12-24. The graphical successor to
+      # Empyrean Singularity, added 2026-12-24. The graphical successor to
       # nix-manage.sh, which stays for when there is no desktop.
       control.enable = true;
       control.passwordlessCleanup = true; # delete / clean without the password; Apply still asks

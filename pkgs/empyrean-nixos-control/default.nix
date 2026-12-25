@@ -2,6 +2,7 @@
   lib,
   python3Packages,
   python3,
+  tree-sitter-grammars,
   qt6,
   writeTextFile,
   copyDesktopItems,
@@ -42,6 +43,11 @@ let
       lib.splitString "\n" (builtins.readFile ./empyrean_control/__init__.py)
     )
   );
+
+  # The compiled Nix grammar itself, not nixpkgs' Python package around it. That
+  # package needs datamodel-code-generator, which nixpkgs marked broken in late
+  # December 2026, and it stopped the whole system from building on 2026-12-25.
+  grammar = "${tree-sitter-grammars.tree-sitter-nix}/parser";
 in
 python3Packages.buildPythonApplication {
   pname = "empyrean-nixos-control";
@@ -63,7 +69,6 @@ python3Packages.buildPythonApplication {
     python3Packages.pyside6
     # read and edit .nix files without touching anything else in them
     python3Packages.tree-sitter
-    python3Packages.tree-sitter-grammars.tree-sitter-nix
   ];
 
   nativeBuildInputs = [
@@ -88,6 +93,9 @@ python3Packages.buildPythonApplication {
     "--set"
     "EMPYREAN_CONTROL_HELPER"
     helperPath
+    "--set"
+    "EMPYREAN_CONTROL_GRAMMAR"
+    grammar
     "--suffix"
     "PATH"
     ":"
@@ -111,6 +119,7 @@ python3Packages.buildPythonApplication {
     git
   ];
   preCheck = ''
+    export EMPYREAN_CONTROL_GRAMMAR=${grammar}
     export HOME=$TMPDIR QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
     export QT_PLUGIN_PATH=${qt6.qtbase}/${qt6.qtbase.qtPluginPrefix}:${qt6.qtsvg}/${qt6.qtbase.qtPluginPrefix}
     export QML_IMPORT_PATH=${qt6.qtdeclarative}/${qt6.qtbase.qtQmlPrefix}
@@ -119,7 +128,7 @@ python3Packages.buildPythonApplication {
   desktopItems = [
     (makeDesktopItem {
       name = "empyrean-nixos-control";
-      desktopName = "Empyrean NixOS Control";
+      desktopName = "Empyrean Singularity";
       genericName = "System control center";
       comment = "See, change and look after this computer";
       exec = "empyrean-control";
@@ -130,6 +139,7 @@ python3Packages.buildPythonApplication {
       ];
       keywords = [
         "manage"
+        "control"
         "rebuild"
         "nixos"
         "update"
@@ -149,6 +159,7 @@ python3Packages.buildPythonApplication {
   pythonImportsCheck = [ "empyrean_control" ];
 
   passthru = {
+    inherit grammar;
     inherit helper;
     # Installed system-wide on its own, so other accounts get the rule but not the app.
     polkitPolicy = writeTextFile {

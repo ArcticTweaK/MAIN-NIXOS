@@ -39,6 +39,14 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # Sober and Cellar both claim Roblox links. With no default set, KDE picked
+    # Cellar (2026-12-25). This is only the system default: Cellar's own setting
+    # "Open the website's Play button" writes ~/.config/mimeapps.list, which wins.
+    xdg.mime.defaultApplications = lib.mkIf (lib.elem "org.vinegarhq.Sober" cfg.apps) {
+      "x-scheme-handler/roblox" = "org.vinegarhq.Sober.desktop";
+      "x-scheme-handler/roblox-player" = "org.vinegarhq.Sober.desktop";
+    };
+
     # ── NVIDIA GL for Flatpak apps ──────────────────────────────────────────
     # A Flatpak app never sees the host's NVIDIA userspace. It needs the
     # Flathub extension org.freedesktop.Platform.GL.nvidia-<driver version>,

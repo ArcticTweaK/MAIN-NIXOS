@@ -9,6 +9,7 @@ Text {
     font.features: ({ "liga": 0, "calt": 0 })
     color: kind === "small" ? Theme.mute : Theme.ink
     wrapMode: Text.Wrap
-    lineHeight: wrapMode === Text.NoWrap || lineCount < 2 ? 1 : kind === "big" ? 1.08 : 1.2
+    // Not a binding: lineHeight can change lineCount, which Qt reports as a loop.
+    onLineCountChanged: lineHeight = wrapMode === Text.NoWrap || lineCount < 2 ? 1 : kind === "big" ? 1.08 : 1.2
     textFormat: Text.PlainText
 }

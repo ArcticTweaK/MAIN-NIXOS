@@ -29,7 +29,7 @@ Page {
     }
     Panel {
         title: "About"
-        Line { title: "Empyrean NixOS Control " + (Engine.version || ""); detail: "Everything it records stays in ~/.local/share/empyrean-control. The window has no network access."; lead: Image { source: "image://theme/empyrean-nixos-control"; sourceSize.width: 40; sourceSize.height: 40 } }
+        Line { title: "Empyrean Singularity " + (Engine.version || ""); detail: "Everything it records stays in ~/.local/share/empyrean-control. The window has no network access."; lead: Image { source: "image://theme/empyrean-nixos-control"; sourceSize.width: 40; sourceSize.height: 40 } }
         Line { title: "Admin actions"; detail: Engine.admin ? "Available. Each one asks for your password." : "Not available, because this copy runs from its source folder." }
         Line { title: "Keys"; detail: "Ctrl K searches. Ctrl 1 to Ctrl 9 open pages. Ctrl L opens Claude. Ctrl J shows or hides output." }
     }

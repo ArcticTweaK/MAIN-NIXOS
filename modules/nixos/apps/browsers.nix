@@ -38,7 +38,17 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = with pkgs; [ ]
+    environment.systemPackages = with pkgs; [
+      # Brave's wrapper exports LD_LIBRARY_PATH with its own Qt, and every app
+      # it opens a link in inherits that. Measured 2026-12-25: Roblox's Play
+      # button started Cellar, which has another Qt version, and it died with
+      # "undefined symbol ... Qt_6_PRIVATE_API" and no window. An app opened by
+      # a link must not get the browser's libraries.
+      (lib.hiPrio (writeShellScriptBin "xdg-open" ''
+        unset LD_LIBRARY_PATH
+        exec ${xdg-utils}/bin/xdg-open "$@"
+      ''))
+    ]
       ++ lib.optional cfg.brave brave
       ++ lib.optional cfg.tor tor-browser
       ++ lib.optional cfg.ladybird ladybird;

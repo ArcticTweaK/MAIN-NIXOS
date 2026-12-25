@@ -2,6 +2,8 @@
 result
 result-*
 .direnv/
+__pycache__/
+*.pyc
 
 # ── SECRETS: the age private key must NEVER land next to the files it opens ──
 # secrets/*.yaml is sops-ENCRYPTED and is meant to be committed.

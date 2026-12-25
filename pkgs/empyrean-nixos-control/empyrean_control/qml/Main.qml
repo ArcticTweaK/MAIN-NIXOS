@@ -10,7 +10,7 @@ C.ApplicationWindow {
     minimumWidth: 760
     minimumHeight: 520
     visible: false
-    title: "Empyrean NixOS Control"
+    title: "Empyrean Singularity"
     color: Theme.bg
     property string page: Prefs.page
     readonly property var pageInfo: Prefs.pages.find(p => p.id === page) || Prefs.pages[0]
@@ -91,7 +91,7 @@ C.ApplicationWindow {
                         visible: !win.slim
                         spacing: 0
                         Label { text: "Empyrean"; font.weight: Font.Bold; font.pixelSize: 16 }
-                        Label { text: "NixOS Control"; kind: "small" }
+                        Label { text: "Singularity"; kind: "small" }
                     }
                 }
                 C.AbstractButton {

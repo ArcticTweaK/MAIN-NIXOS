@@ -7,7 +7,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QProcess, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, QProcess, QProcessEnvironment, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QFontDatabase, QIcon, QPainter, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket, QNetworkAccessManager, QNetworkRequest
 from PySide6.QtQml import QQmlApplicationEngine, QQmlNetworkAccessManagerFactory, qmlRegisterType
@@ -174,7 +174,16 @@ class Desk(QObject):
     def assistant(self):
         """The local AI that already lives in ~/EMPYREAN."""
         run = Path.home() / "EMPYREAN/empyrean-ai/run"
-        return run.exists() and QProcess.startDetached(str(run), [], str(run.parent))[0]
+        if not run.exists():
+            return False
+        # It brings its own Qt. Plugins of this app's Qt, a different version, crash it.
+        env = QProcessEnvironment.systemEnvironment()
+        env.remove("QT_PLUGIN_PATH")
+        start = QProcess()
+        start.setProgram(str(run))
+        start.setWorkingDirectory(str(run.parent))
+        start.setProcessEnvironment(env)
+        return start.startDetached()[0]
 
     @Slot(result=bool)
     def hasAssistant(self):

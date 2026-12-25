@@ -34,6 +34,8 @@ let
       substituteInPlace "$conf" \
         --replace-fail 'type=image' 'type=color' \
         --replace-fail 'color=#1d99f3' 'color=${toString cfg.greeterBackground}'
+      # The greeter tries to load the image even when it draws a colour.
+      sed -i 's|^background=.*|background=|' "$conf"
     ''
     + lib.optionalString cfg.greeterUserList ''
       substituteInPlace "$conf" \

@@ -4,16 +4,26 @@ Built on tree-sitter's Nix grammar, so comments, strings and layout are never
 guessed at. Everything not touched by an edit stays byte for byte the same.
 """
 
+import ctypes
 import re
 import textwrap
 import warnings
 
 import tree_sitter
-import tree_sitter_nix
+
+from empyrean_control import paths
+
+
+def _grammar():
+    """The address of the Nix grammar in its compiled library, which stays loaded."""
+    language = ctypes.CDLL(paths.grammar()).tree_sitter_nix
+    language.restype = ctypes.c_void_p
+    return language()
+
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", DeprecationWarning)  # the binding still hands over an int
-    _PARSER = tree_sitter.Parser(tree_sitter.Language(tree_sitter_nix.language()))
+    _PARSER = tree_sitter.Parser(tree_sitter.Language(_grammar()))
 
 KEYWORDS = {"let", "in", "with", "rec", "inherit", "if", "then", "else", "assert", "or"}
 PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_'-]*")
