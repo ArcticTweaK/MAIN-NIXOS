@@ -156,6 +156,19 @@ QVariant Smart::data(const QModelIndex &index, int role) const
     return {};
 }
 
+QString Smart::nameAt(const QString &line, int column)
+{
+    const auto part = [&line](int i) { return line[i].isLetterOrNumber() || line[i] == u'_' || line[i] == u'$'; };
+    if (column < 0 || column >= line.size() || !part(column))
+        return {};
+    int from = column, to = column;
+    while (to + 1 < line.size() && part(to + 1))
+        ++to;
+    while (from > 0 && (part(from - 1) || (line[from - 1] == u'.' && from > 1 && part(from - 2))))
+        --from;
+    return line[from].isDigit() ? QString() : line.mid(from, to - from + 1);
+}
+
 QString Smart::textHint(KTextEditor::View *view, const Cursor &at)
 {
     const auto problem = m_problems ? m_problems->under(at) : QString();
@@ -172,6 +185,12 @@ QString Smart::textHint(KTextEditor::View *view, const Cursor &at)
         if (!html.isEmpty() && (QCursor::pos() - mouse).manhattanLength() < 12)
             QToolTip::showText(mouse, html);
     };
+    const auto name = nameAt(view->document()->line(at.line()), at.column());
+    if (value && !name.isEmpty() && value(name, [show, name](const QString &now) {
+            if (!now.isEmpty())
+                show(u"```\n"_s + name + u" = "_s + now + u"\n```"_s);
+        }))
+        return {};
     if (!m_server || !m_server->ready()) {
         show({});
         return {};

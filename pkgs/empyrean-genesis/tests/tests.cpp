@@ -1,4 +1,5 @@
 #include "chooser.h"
+#include "debugger.h"
 #include "explorer.h"
 #include "git.h"
 #include "problems.h"
@@ -15,7 +16,9 @@
 #include <QStandardPaths>
 #include <QTest>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 using namespace Qt::StringLiterals;
+using KTextEditor::Cursor;
 
 class Tests : public QObject
 {
@@ -321,7 +324,7 @@ private Q_SLOTS:
         QVERIFY(count(f, 0x9a7ecc) > 100); // the third pair, as VS Code colours it
         f->view->setCursorPosition({6, 2}); // the block outside it is taller
         QVERIFY(same(f, "block-outer"));
-        QCOMPARE(count(f, 0x9a7ecc), 0);
+        QVERIFY(count(f, 0x9a7ecc) < 90); // only the brackets themselves
         QVERIFY(count(f, 0x68b3de) > 60);
         f = w.openFile(put(u"block.py"_s, "def a():\n    x = 1\n\n    if x:\n        print(x)\n    return x\n\ny = 2\n"));
         f->view->setCursorPosition({4, 10});
@@ -330,6 +333,121 @@ private Q_SLOTS:
         f->view->setCursorPosition({7, 0});
         QTest::qWait(100);
         QCOMPARE(count(f, 0x363b54), 0);
+        w.close();
+    }
+    void bracketsHaveColoursAndHeadersStay()
+    {
+        Window w;
+        w.resize(900, 640);
+        w.show();
+        w.openFolder(m_box.path());
+        QByteArray code = "package a;\n\nclass Shop {\n    int total(int[] prices) {\n        int sum = 0;\n        for (int p : prices) {\n";
+        for (int i = 0; i < 60; ++i)
+            code += "            sum += list.get(at(p[" + QByteArray::number(i) + "])); // ) not me (\n";
+        code += "        }\n        return sum;\n    }\n\n    void other() {\n";
+        for (int i = 0; i < 60; ++i)
+            code += "        step(" + QByteArray::number(i) + ");\n";
+        code += "    }\n}\n";
+        auto f = w.openFile(put(u"brackets/Shop.java"_s, code));
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QWidget *inner = nullptr;
+        for (auto c : f->view->findChildren<QWidget *>())
+            if (c->inherits("KateViewInternal"))
+                inner = c;
+        QVERIFY(inner);
+        const auto wait = [] { QTest::qWait(350); };
+        // Letters have soft edges, so look for pixels close to a colour.
+        const auto count = [&](QColor color, const QRect &where) {
+            const auto image = inner->grab(where).toImage();
+            int n = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x) {
+                    const auto c = image.pixelColor(x, y);
+                    n += qAbs(c.red() - color.red()) + qAbs(c.green() - color.green()) + qAbs(c.blue() - color.blue()) < 24;
+                }
+            return n;
+        };
+        const auto row = [&](int line) { return QRect(0, f->view->cursorToCoordinate({line, 0}).y() - inner->mapTo(f->view, QPoint()).y(), inner->width(), f->view->cursorToCoordinate({1, 0}).y() - f->view->cursorToCoordinate({0, 0}).y()); };
+        wait();
+        shot(w, "brackets");
+        QVERIFY(count(0x698cd6, row(2)) > 3); // class {
+        QVERIFY(count(0x68b3de, row(3)) > 3); // method ( [ {
+        const auto deep = count(0x25aac2, row(6));
+        QVERIFY(deep > 3); // the fourth level
+        QCOMPARE(count(0xdb4b4b, row(6)), 0); // the note is left alone
+        f->document->insertText({1, 0}, u"("_s); // everything below is one deeper now
+        wait();
+        QVERIFY(count(0x68b3de, row(2)) > 3);
+        f->view->action(u"edit_undo"_s)->trigger();
+        wait();
+        QCOMPARE(count(0x25aac2, row(6)), deep);
+        f->document->insertText({1, 0}, u")"_s); // has no partner
+        wait();
+        QVERIFY(count(0xdb4b4b, row(1)) > 3);
+        f->view->action(u"edit_undo"_s)->trigger();
+
+        const int h = row(0).height();
+        const auto click = [&](int line) { QTest::mouseClick(inner, Qt::LeftButton, {}, {80, line * h + h / 2}); };
+        const auto top = [&] { return f->view->firstDisplayedLine(); };
+        f->view->setCursorPosition({40, 0});
+        f->view->setScrollPosition({20, 0});
+        wait();
+        shot(w, "headers");
+        QCOMPARE(top(), 20);
+        QCOMPARE(inner->cursor().shape(), Qt::IBeamCursor);
+        QTest::mouseMove(inner, {80, h / 2});
+        QTRY_COMPARE(inner->cursor().shape(), Qt::PointingHandCursor);
+        // the third pinned row is the "for" line
+        click(2);
+        wait();
+        QCOMPARE(f->view->cursorPosition(), Cursor(5, 8));
+        QCOMPARE(top(), 0); // it jumps like any other jump: in the middle, or as near as it gets
+        shot(w, "headers-jump");
+        f->view->setScrollPosition({90, 0}); // in the other method
+        wait();
+        click(1);
+        wait();
+        QCOMPARE(f->view->cursorPosition(), Cursor(70, 4));
+        // walking up never hides the caret behind a header
+        f->view->setCursorPosition({100, 0});
+        wait();
+        w.activateWindow();
+        f->view->setFocus();
+        for (int i = 0; i < 45; ++i) {
+            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Up);
+            const int line = f->view->cursorPosition().line();
+            const int pinned = line > 70 ? 2 : line > 67 ? 1 : line > 65 ? 2 : 3;
+            const int at = (f->view->cursorToCoordinate({line, 0}).y() - inner->mapTo(f->view, QPoint()).y()) / h;
+            QVERIFY2(at >= qMin(pinned, line), qPrintable(u"line %1 in row %2"_s.arg(line).arg(at)));
+        }
+        f->view->setScrollPosition({0, 0});
+        wait();
+        click(0);
+        QCOMPARE(f->view->cursorPosition().line(), 0); // nothing pinned at the start
+        f = w.openFile(put(u"brackets/Allman.cs"_s, "namespace A\n{\n    class B\n    {\n        void C(int a,\n               int b)\n        {\n" + QByteArray("            D();\n").repeated(80) + "        }\n    }\n}\n"));
+        f->view->setScrollPosition({30, 0});
+        wait();
+        shot(w, "headers-allman");
+        // A language without helpers in the background, so that only the painting counts.
+        w.resize(1920, 1160);
+        for (const bool brackets : {true, false}) {
+            auto many = "class Shop {\n    fun total() {\n" + QByteArray("        sum += list.get(at(p[3])) + max(a[1], b(2)) // note\n").repeated(200) + "    }\n}\n";
+            if (!brackets)
+                for (const char c : QByteArray("()[]"))
+                    many.replace(c, '.');
+            f = w.openFile(put(brackets ? u"brackets/A.kt"_s : u"brackets/B.kt"_s, many));
+            for (auto c : f->view->findChildren<QWidget *>())
+                if (c->inherits("KateViewInternal"))
+                    inner = c;
+            f->view->setScrollPosition({30, 0});
+            wait();
+            QElapsedTimer t;
+            t.start();
+            for (int i = 0; i < 200; ++i)
+                inner->grab();
+            qInfo("a full screen %s brackets: %.2f ms", brackets ? "with" : "without", t.nsecsElapsed() / 200e6);
+        }
+        f->document->setModified(false);
         w.close();
     }
     void theFileListIsLikeVsCode()
@@ -589,6 +707,183 @@ private Q_SLOTS:
         w.check(f, true);
         QTRY_VERIFY_WITH_TIMEOUT(!f->problems->list().isEmpty(), 45000);
         QCOMPARE(f->problems->list()[0].line, 1);
+        w.close();
+    }
+    void namesUnderTheMouse()
+    {
+        const auto line = u"  total += shop.cart[i].size() + 12;"_s;
+        QCOMPARE(Smart::nameAt(line, 4), u"total"_s);
+        QCOMPARE(Smart::nameAt(line, 12), u"shop"_s);
+        QCOMPARE(Smart::nameAt(line, 18), u"shop.cart"_s);
+        QCOMPARE(Smart::nameAt(line, 21), u"i"_s);
+        QCOMPARE(Smart::nameAt(line, 34), QString()); // a number says it itself
+        QCOMPARE(Smart::nameAt(line, 99), QString());
+    }
+    void breakpointsStay()
+    {
+        const auto path = put(u"dots/a.py"_s, "a = 1\nb = 2\nc = 3\nd = 4\n");
+        {
+            Window w;
+            w.show();
+            w.openFolder(QFileInfo(path).absolutePath());
+            auto f = w.openFile(path);
+            f->view->setCursorPosition({2, 0});
+            w.toggleBreak();
+            QCOMPARE(w.debugger()->breaks().value(path), QList<int>{2});
+            f->document->insertLine(0, u"z = 0"_s); // they move with their line
+            QCOMPARE(w.debugger()->breaks().value(path), QList<int>{3});
+            f->document->documentSave();
+            // a click beside the line numbers
+            QWidget *border = nullptr;
+            for (auto c : f->view->findChildren<QWidget *>())
+                if (c->inherits("KateIconBorder"))
+                    border = c;
+            QVERIFY(border);
+            QTest::qWait(100);
+            const int h = f->view->cursorToCoordinate({1, 0}).y() - f->view->cursorToCoordinate({0, 0}).y();
+            QTest::mouseClick(border, Qt::LeftButton, {}, {6, h + h / 2});
+            QCOMPARE(w.debugger()->breaks().value(path), (QList<int>{1, 3}));
+            QTest::mouseClick(border, Qt::LeftButton, {}, {6, h + h / 2});
+            QCOMPARE(w.debugger()->breaks().value(path), QList<int>{3});
+            w.close();
+        }
+        Window w;
+        w.show();
+        w.openFolder(QFileInfo(path).absolutePath());
+        QCOMPARE(w.debugger()->breaks().value(path), QList<int>{3});
+        QVERIFY(w.openFile(path)->document->mark(3) & KTextEditor::Document::BreakpointActive);
+        w.close();
+    }
+    void debugs_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QByteArray>("code");
+        QTest::addColumn<QString>("tool");
+        QTest::addColumn<QString>("sum");
+        // The lines count: 2 is in the helper, 7 calls it, 8 asks, 9 writes the proof.
+        QTest::newRow("python") << u"Main.py"_s << QByteArray("def add(a, b):\n    total = 0\n    total = a + b\n    return total\n\nwords = ['one', 'two']\nfirst = 5\nresult = add(first, 7)\nname = input('Name? ')\nopen('proof.txt', 'w').write(name + str(result))\n") << u"debugpy-adapter"_s << u"first + result"_s;
+        QTest::newRow("java") << u"Main.java"_s << QByteArray("import java.nio.file.*; public class Main { static int add(int a, int b) {\n    int total = 0;\n    total = a + b;\n    return total; }\n  public static void main(String[] args) throws Exception {\n    String[] words = {\"one\", \"two\"};\n    int first = 5;\n    int result = add(first, 7);\n    String name = System.console().readLine();\n    Files.writeString(Path.of(\"proof.txt\"), name + result); } }\n") << u"jdtls"_s << u"first + result"_s;
+        QTest::newRow("c#") << u"Main.cs"_s << QByteArray("class P { static int Add(int a, int b) {\n    int total = 0;\n    total = a + b;\n    return total; }\n  static void Main() {\n    string[] words = {\"one\", \"two\"};\n    int first = 5;\n    int result = Add(first, 7);\n    var name = System.Console.ReadLine();\n    System.IO.File.WriteAllText(\"proof.txt\", name + result); } }\n") << u"netcoredbg"_s << u"first + result"_s;
+    }
+    void debugs()
+    {
+        QFETCH(QString, name);
+        QFETCH(QByteArray, code);
+        QFETCH(QString, tool);
+        QFETCH(QString, sum);
+        if (QStandardPaths::findExecutable(tool).isEmpty() || qEnvironmentVariableIsSet("NIX_BUILD_TOP"))
+            QSKIP("needs a desktop with the debuggers");
+        const auto tag = QString::fromLatin1(QTest::currentDataTag());
+        const auto folder = u"debug "_s + tag;
+        if (name.endsWith(u".cs"))
+            put(folder + u"/App.csproj"_s, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+        const auto path = put(folder + u'/' + name, code);
+        Window w;
+        w.resize(1300, 860);
+        w.show();
+        w.openFolder(QFileInfo(path).absolutePath());
+        auto f = w.openFile(path);
+        auto d = w.debugger();
+        QString trouble;
+        connect(d, &Debugger::failed, this, [&](const QString &why) { trouble = why; });
+        const auto line = [&] { return d->frames().value(d->frame()).line; };
+        const auto paused = [&](int at) { return QTest::qWaitFor([&] { return !trouble.isEmpty() || (d->state() == Debugger::Paused && line() == at); }, 60000) && trouble.isEmpty(); };
+        const auto value = [&](const QString &what) {
+            QString all;
+            for (QTreeWidgetItemIterator i(w.debugPage()->variables()); *i; ++i)
+                if ((*i)->text(0) == what)
+                    all = (*i)->text(1);
+            return all;
+        };
+        f->view->setCursorPosition({7, 0});
+        w.toggleBreak();
+        w.go();
+        QVERIFY2(paused(7), qPrintable(trouble + w.console()->text()));
+        QCOMPARE(w.current()->view->cursorPosition().line(), 7);
+        QVERIFY(f->document->mark(7) & KTextEditor::Document::Execution);
+        QTRY_COMPARE_WITH_TIMEOUT(value(u"first"_s), u"5"_s, 8000);
+        QString words;
+        for (QTreeWidgetItemIterator i(w.debugPage()->variables()); *i; ++i)
+            if ((*i)->text(0) == u"words")
+                (*i)->setExpanded(true);
+        QTRY_VERIFY_WITH_TIMEOUT([&] {
+            for (QTreeWidgetItemIterator i(w.debugPage()->variables()); *i; ++i)
+                if ((*i)->text(1).contains(u"two") && (*i)->parent() && (*i)->parent()->text(0) == u"words")
+                    return true;
+            return false;
+        }(), 8000);
+        w.debugPage()->watch(u"first + 1"_s);
+        QTest::qWait(500);
+        shot(w, qPrintable(u"debug-"_s + tag.left(1)));
+        d->resume(u"stepIn"_s);
+        QVERIFY2(QTest::qWaitFor([&] { return d->state() == Debugger::Paused && line() < 4; }, 15000), "into");
+        QVERIFY(d->frames().size() >= 2);
+        while (line() < 2) { // C# stops at the bracket first
+            const int before = line();
+            d->resume(u"next"_s);
+            QVERIFY2(QTest::qWaitFor([&] { return d->state() == Debugger::Paused && line() != before; }, 15000), "over");
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(value(u"total"_s), u"0"_s, 8000);
+        d->resume(u"next"_s);
+        QVERIFY(paused(3));
+        QTRY_COMPARE_WITH_TIMEOUT(value(u"total"_s), u"12"_s, 8000);
+        d->choose(1); // who called it
+        QCOMPARE(line(), 7);
+        QTRY_COMPARE_WITH_TIMEOUT(value(u"first"_s), u"5"_s, 8000);
+        d->resume(u"stepOut"_s);
+        QVERIFY(paused(7));
+        d->resume(u"next"_s);
+        QVERIFY(paused(8));
+        QString answer;
+        d->evaluate(sum, u"repl"_s, [&](const QJsonObject &body, const QString &error) { answer = error + body[u"result"].toString(); });
+        QTRY_COMPARE_WITH_TIMEOUT(answer, u"17"_s, 8000);
+        d->resume();
+        QTRY_COMPARE(d->state(), Debugger::Running);
+        QVERIFY(!(f->document->mark(7) & KTextEditor::Document::Execution));
+        QTest::qWait(700);
+        for (auto t : w.findChildren<Terminal *>())
+            t->type(u"Ada\r"_s);
+        const auto proof = QFileInfo(path).absolutePath() + u"/proof.txt"_s;
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(proof).size() > 0, 10000);
+        QFile file(proof);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll().trimmed(), QByteArray("Ada12"));
+        QTRY_COMPARE_WITH_TIMEOUT(d->state(), Debugger::Off, 10000);
+        QVERIFY(trouble.isEmpty());
+        QTest::qWait(300);
+        // again, and stopped in the middle: nothing may stay behind
+        QFile::remove(proof);
+        w.go();
+        QVERIFY2(paused(7), qPrintable(trouble));
+        w.stop();
+        QCOMPARE(d->state(), Debugger::Off);
+        QTest::qWait(1500);
+        QVERIFY(!QFileInfo::exists(proof));
+        shot(w, qPrintable(u"debug-end-"_s + tag.left(1)));
+        w.close();
+    }
+    void debuggerExplainsErrors()
+    {
+        if (!have("debugpy-adapter") || qEnvironmentVariableIsSet("NIX_BUILD_TOP"))
+            QSKIP("needs a desktop with the debuggers");
+        const auto path = put(u"crash/crash.py"_s, "a = 1\nb = 0\nprint(a / b)\n");
+        Window w;
+        w.show();
+        w.openFolder(QFileInfo(path).absolutePath());
+        w.openFile(path);
+        w.debug();
+        QTRY_COMPARE_WITH_TIMEOUT(w.debugger()->state(), Debugger::Paused, 20000);
+        QCOMPARE(w.debugger()->frames().value(w.debugger()->frame()).line, 2);
+        QTRY_VERIFY_WITH_TIMEOUT(w.console()->text().contains(u"ZeroDivisionError"), 5000);
+        w.stop();
+        if (!have("javac"))
+            return;
+        const auto bad = put(u"crash/Bad.java"_s, "public class Bad {\n  public static void main(String[] a) {\n    int x = \"y\";\n  }\n}\n");
+        w.openFile(bad)->view->setCursorPosition({0, 0});
+        w.debug();
+        QTRY_VERIFY_WITH_TIMEOUT(w.console()->text().contains(u"incompatible types"), 20000);
+        QCOMPARE(w.debugger()->state(), Debugger::Off);
+        QCOMPARE(w.current()->view->cursorPosition().line(), 2);
         w.close();
     }
     void claudeGetsTheFolderAndTheLines()

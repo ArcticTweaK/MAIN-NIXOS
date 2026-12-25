@@ -24,6 +24,9 @@ QList<Language> Languages::parse(const QByteArray &json, QString *trouble)
             l.files << f.toString().toLower();
         l.run = o[u"run"].toString();
         l.check = o[u"check"].toString();
+        l.debug = o[u"debug"].toString();
+        l.build = o[u"build"].toString();
+        l.start = o[u"start"].toString();
         l.live = o[u"live"].toBool();
         l.id = o[u"id"].toString();
         l.server = o[u"server"].toString();

@@ -11,6 +11,8 @@ struct Language {
     QString name;
     QStringList files;
     QString run, check;
+    QString debug; // which debugger: python, java or dotnet
+    QString build, start; // for debugging: what to do first, and the program itself
     QString id, server; // its name in the Language Server Protocol and the command
     QJsonObject settings;
     bool project = false; // the server runs the project's own build code to understand it

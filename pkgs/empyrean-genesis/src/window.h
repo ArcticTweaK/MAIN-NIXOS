@@ -10,6 +10,9 @@
 
 class BarButton;
 class Chooser;
+class DebugConsole;
+class DebugPage;
+class Debugger;
 class Explorer;
 class Git;
 class Problems;
@@ -54,7 +57,14 @@ public:
     void openFolder(const QString &folder);
     File *openFile(const QString &path, int line = -1, int column = 0);
     void reopenLast();
+    void go(); // F5: with breakpoints it debugs, without it just runs
     void run();
+    void debug();
+    void stop();
+    void toggleBreak();
+    Debugger *debugger() const { return m_debugger; }
+    DebugPage *debugPage() const { return m_debugPage; }
+    DebugConsole *console() const { return m_console; }
     void check(File *file, bool asked = false);
     void searchFor(const QString &words);
     void quickOpen();
@@ -105,6 +115,13 @@ private:
     QString fresh(); // a new empty folder for build output
     File *of(const QString &path) const;
     void shell();
+    File *program(const Language *&language); // what F5 means now
+    QWidget *steps();
+    void hold(const Language &language, const QMap<QString, QString> &vars);
+    void explain(const QString &trouble);
+    bool inTerminal(const QStringList &command, const QString &folder);
+    void showBreaks(File *file);
+    void stands(const QString &why);
     void zoom(int step);
 
     QString m_folder;
@@ -135,4 +152,13 @@ private:
     QList<QAction *> m_actions;
     QList<QPair<QString, KTextEditor::Cursor>> m_before;
     QPointer<Chooser> m_chooser;
+    Debugger *m_debugger;
+    DebugPage *m_debugPage;
+    DebugConsole *m_console;
+    QWidget *m_steps;
+    QList<QToolButton *> m_stepButtons;
+    QProcess *m_building = nullptr;
+    QString m_lastProgram;
+    int m_attempt = 0; // so that what an ended session still wanted is not done
+    bool m_looked = false; // the page has opened by itself in this session
 };

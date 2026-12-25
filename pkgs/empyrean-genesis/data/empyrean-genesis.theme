@@ -24,7 +24,7 @@
     "MarkBreakpointDisabled": "#414761",
     "MarkBreakpointReached": "#c24242",
     "MarkError": "#f7768e",
-    "MarkExecution": "#565f89",
+    "MarkExecution": "#e2bd3a",
     "MarkWarning": "#e0af68",
     "ModifiedLines": "#414868",
     "SavedLines": "#1e202e",

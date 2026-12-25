@@ -24,6 +24,9 @@ public:
     QModelIndex parent(const QModelIndex &) const override { return {}; }
     QVariant data(const QModelIndex &index, int role) const override;
     QString textHint(KTextEditor::View *view, const KTextEditor::Cursor &at) override;
+    // While a program stands still: the value of a name. Answers nothing when it has none.
+    std::function<bool(const QString &name, const std::function<void(const QString &)> &answer)> value;
+    static QString nameAt(const QString &line, int column); // with what is before its dots: a.b.c
 
 private:
     struct Item {

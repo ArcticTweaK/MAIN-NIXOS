@@ -9,6 +9,11 @@ It outlines the block around the caret, in the colour of its nesting level, and
 always paints whole rows: the engine draws the selection of wrapped lines wrongly
 in anything narrower.
 
+Brackets get a colour per nesting level, the headers of the blocks you are in stay
+at the top while scrolling, and only the line where the debugger stands is tinted.
+Never call `setFormats()` on a layout that is finished: it throws its lines away and
+the next painting crashes. That is why changed bracket colours are drawn over it.
+
 It also removes the hatching beside wrapped lines.
 
 If a KDE update makes the patch fail, the build stops and the running system is

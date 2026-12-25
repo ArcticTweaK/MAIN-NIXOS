@@ -12,6 +12,16 @@
   <file>bar-terminal.svg</file>
   <file>bar-commands.svg</file>
   <file>bar-run.svg</file>
+  <file>bar-debug.svg</file>
+  <file>bar-continue.svg</file>
+  <file>bar-pause.svg</file>
+  <file>bar-over.svg</file>
+  <file>bar-into.svg</file>
+  <file>bar-out.svg</file>
+  <file>bar-restart.svg</file>
+  <file>bar-stop.svg</file>
+  <file>bar-breakpoint.svg</file>
+  <file>bar-here.svg</file>
   <file>close.svg</file>
   <file>close-hover.svg</file>
   <file alias="org.kde.syntax-highlighting/themes-addons/empyrean-genesis.theme">empyrean-genesis.theme</file>

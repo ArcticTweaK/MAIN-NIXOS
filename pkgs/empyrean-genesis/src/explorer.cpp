@@ -18,7 +18,7 @@ FileIcons &FileIcons::all()
     return icons;
 }
 
-FileIcons::FileIcons() : m_place(QStringLiteral(GENESIS_ICONS))
+FileIcons::FileIcons() : m_place(QString::fromLatin1(GENESIS_ICONS))
 {
     QFile list(m_place + u"/dist/src/vsicons-icon-theme.json"_s);
     if (!list.open(QIODevice::ReadOnly))

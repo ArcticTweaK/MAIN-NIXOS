@@ -10,7 +10,11 @@ It is called Genesis inside this repository (package, settings, command
 | Key | What it does |
 |---|---|
 | Ctrl+Shift+P / Ctrl+P | every command / go to a file |
-| F5 / Shift+F5 | run the open file / stop it |
+| F5 / Shift+F5 | run, debug when there are breakpoints, or continue / stop |
+| Ctrl+F5 / Ctrl+Shift+F5 | run without debugging / restart debugging |
+| F9, or a click left of the line number | breakpoint |
+| F10 / F11 / Shift+F11 / F6 | step over / into / out / pause |
+| Ctrl+Shift+D | Run and Debug: variables, watch, call stack, breakpoints |
 | F12 or Ctrl+click / Alt+Left | where it is defined / back |
 | Shift+F12 / F2 | everywhere it is used / rename everywhere |
 | Ctrl+Shift+O / Ctrl+Shift+I | classes and methods in this file / format |
@@ -30,7 +34,14 @@ Java and C# servers run the project's build files, so they stay off in folders
 under `~/Downloads` or outside your home. When one is quiet, start the editor
 with `GENESIS_TRACE=1` to see what it says.
 
-Not here yet: a debugger, Unity, and syncing with Roblox Studio. VS Code has them.
+Debugging works for Java, Python and C#, with the same kind of debuggers VS Code
+uses. The program runs in the Run tab, so it can ask for input. While it stands
+still: rest the mouse on a name to see its value, double-click a plain value to
+change it, or type an expression in the debug console. Python uses the `.venv` of
+the open folder when there is one.
+
+Not here yet: breakpoints with a condition, debugging C++ and JavaScript, Unity,
+and syncing with Roblox Studio. VS Code has them.
 
 ## Add or change a language
 
@@ -42,6 +53,8 @@ one with the same `name`. No rebuild, only a restart of the editor.
 - `live`: check while you type. Leave it off when checking runs project code.
 - `server`, `id`, `settings`: the language server, its name for the language, its
   settings. `project`: it runs the project's build files.
+- `debug`: `java`, `python` or `dotnet`. `build` runs before debugging; for `dotnet`,
+  `start` is the program itself.
 - `errors`: a pattern with the groups `file`, `line`, `text`, and maybe `col`, `level`.
 - Commands can use `$FILE`, `$DIR`, `$ROOT` (open folder), `$NAME`, `$OUT` (an empty
   folder for output), `$LIVE` (a copy with your unsaved text), `$PROJECT` (the
@@ -53,9 +66,12 @@ one with the same `name`. No rebuild, only a restart of the editor.
 |---|---|
 | `src/languages.*` | commands, variables, reading errors |
 | `src/server.*`, `src/smart.*` | talks to language servers; suggestions and hover text |
+| `src/debugger.*` | talks to the debuggers (Debug Adapter Protocol); their page and console |
+| `src/wire.h` | how both kinds of messages are packed |
+| `data/wait.cs` | lets a C# program wait in the terminal until its debugger holds it |
 | `src/git.*`, `src/chooser.*` | the Git page; the box for commands and files |
 | `src/explorer.*` | the file list, its icons (vscode-icons, MIT) and the bar at the left |
-| `engine/glide.patch` | makes Kate's engine glide and outline the block you are in |
+| `engine/glide.patch` | makes Kate's engine glide, outline the block you are in, colour brackets and pin headers |
 | `src/problems.*` | wavy lines and messages in the text |
 | `src/terminal.*` | one Konsole terminal |
 | `src/window.*` | the window: files, search, run, Claude |

@@ -1,4 +1,5 @@
 #include "server.h"
+#include "wire.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -150,10 +151,9 @@ void Server::write(const QJsonObject &message)
 {
     auto m = message;
     m[u"jsonrpc"_s] = u"2.0"_s;
-    const auto body = QJsonDocument(m).toJson(QJsonDocument::Compact);
     if (Trace)
-        qInfo().noquote() << m_language.name << "<-" << body.left(700);
-    m_process.write("Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+        qInfo().noquote() << m_language.name << "<-" << QJsonDocument(m).toJson(QJsonDocument::Compact).left(700);
+    m_process.write(Wire::pack(m));
 }
 
 void Server::read()
@@ -161,24 +161,12 @@ void Server::read()
     m_in += m_process.readAllStandardOutput();
     QPointer<Server> alive(this);
     while (alive) {
-        const auto end = m_in.indexOf("\r\n\r\n");
-        if (end < 0)
+        const auto message = Wire::take(m_in);
+        if (!message)
             return;
-        qsizetype size = -1;
-        for (const auto &line : m_in.left(end).split('\n'))
-            if (line.toLower().startsWith("content-length:"))
-                size = line.mid(15).trimmed().toLongLong();
-        if (size < 0) {
-            m_in.remove(0, end + 4);
-            continue;
-        }
-        if (m_in.size() < end + 4 + size)
-            return;
-        const auto body = m_in.mid(end + 4, size);
-        m_in.remove(0, end + 4 + size);
         if (Trace)
-            qInfo().noquote() << m_language.name << "->" << body.left(700);
-        receive(QJsonDocument::fromJson(body).object());
+            qInfo().noquote() << m_language.name << "->" << QJsonDocument(*message).toJson(QJsonDocument::Compact).left(700);
+        receive(*message);
     }
 }
 

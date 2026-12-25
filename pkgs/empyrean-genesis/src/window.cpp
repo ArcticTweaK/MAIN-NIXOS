@@ -1,5 +1,6 @@
 #include "window.h"
 #include "chooser.h"
+#include "debugger.h"
 #include "explorer.h"
 #include "git.h"
 #include "problems.h"
@@ -31,6 +32,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -134,6 +136,7 @@ Window::Window()
     m_languages = Languages::load(ownLanguages(), &trouble);
     m_size = qBound(8, settings().readEntry("size", 14), 40);
 
+    m_debugger = new Debugger(this);
     m_middle = new QStackedWidget;
     m_middle->setObjectName(u"center"_s);
     m_middle->addWidget(welcome());
@@ -151,8 +154,8 @@ Window::Window()
     m_runButton->setIcon(drawn(u"run"_s, "#71f79f"));
     m_runButton->setIconSize({20, 20});
     m_runButton->setToolTip(u"Run (F5)"_s);
-    connect(m_runButton, &QToolButton::clicked, this, [this] { run(); });
-    m_tabs->setCornerWidget(m_runButton);
+    connect(m_runButton, &QToolButton::clicked, this, [this] { go(); });
+    m_tabs->setCornerWidget(steps());
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
         refresh();
         if (auto f = current(); f && f->title.isEmpty())
@@ -223,6 +226,9 @@ Window::Window()
 Window::~Window()
 {
     m_tabs->disconnect(this);
+    m_debugger->disconnect();
+    delete m_debugger;
+    drop(m_building, this);
     drop(m_naming, this);
     drop(m_searching, this);
     for (auto f : std::as_const(m_files)) {
@@ -366,6 +372,16 @@ QWidget *Window::sidebar()
     m_side->addWidget(files);
     m_side->addWidget(search);
     m_side->addWidget(m_git);
+    m_side->addWidget(m_debugPage = new DebugPage(m_debugger));
+    connect(m_debugPage, &DebugPage::go, this, [this] { debug(); });
+    connect(m_debugPage, &DebugPage::open, this, [this](const QString &file, int line) { openFile(file, line); });
+    connect(m_debugPage, &DebugPage::remove, this, [this](const QString &file, int line) {
+        auto lines = m_debugger->breaks().value(file);
+        lines.removeAll(line);
+        m_debugger->setBreaks(file, lines);
+        if (auto f = of(file))
+            showBreaks(f);
+    });
     connect(m_git, &Git::changed, this, [this] {
         m_branch->setText(m_git->branch());
         m_branch->setVisible(!m_git->branch().isEmpty());
@@ -402,6 +418,7 @@ QWidget *Window::bar()
     add(u"files"_s, u"Files (Ctrl+Shift+E)"_s, [this] { page(0); }, true);
     add(u"search"_s, u"Search (Ctrl+Shift+F)"_s, [this] { page(1); }, true);
     add(u"git"_s, u"Git (Ctrl+Shift+G)"_s, [this] { page(2); }, true);
+    add(u"debug"_s, u"Run and Debug (Ctrl+Shift+D)"_s, [this] { page(3); }, true);
     add(u"claude"_s, u"Claude (Ctrl+Shift+A)"_s, [this] {
         if (m_claude->isVisible())
             m_claude->hide();
@@ -461,6 +478,7 @@ QWidget *Window::bottom()
     m_below->addTab(m_list, u"Problems"_s);
     m_below->addTab(m_run = new Terminal(u"Press F5 to run the open file."_s), u"Run"_s);
     m_below->addTab(m_shell = new Terminal(u"Press Ctrl+` to start a terminal."_s), u"Terminal"_s);
+    m_below->addTab(m_console = new DebugConsole(m_debugger), u"Debug console"_s);
     auto hide = new QPushButton(u"Hide"_s);
     hide->setObjectName(u"flat"_s);
     connect(hide, &QPushButton::clicked, m_below, &QWidget::hide);
@@ -539,8 +557,18 @@ void Window::menus()
     add(go, u"Format this file"_s, QKeySequence(u"Ctrl+Shift+I"_s), [this] { format(); });
 
     auto run = menuBar()->addMenu(u"Run"_s);
-    add(run, u"Run this file"_s, QKeySequence(Qt::Key_F5), [this] { this->run(); });
-    add(run, u"Stop"_s, QKeySequence(u"Shift+F5"_s), [this] { m_run->end(); });
+    add(run, u"Start or continue"_s, QKeySequence(Qt::Key_F5), [this] { this->go(); });
+    add(run, u"Run without debugging"_s, QKeySequence(u"Ctrl+F5"_s), [this] { this->run(); });
+    run->addAction(u"Debug this file"_s, this, [this] { debug(); });
+    add(run, u"Stop"_s, QKeySequence(u"Shift+F5"_s), [this] { stop(); });
+    add(run, u"Restart debugging"_s, QKeySequence(u"Ctrl+Shift+F5"_s), [this] { debug(); });
+    run->addSeparator();
+    add(run, u"Breakpoint on this line"_s, QKeySequence(Qt::Key_F9), [this] { toggleBreak(); });
+    add(run, u"Step over"_s, QKeySequence(Qt::Key_F10), [this] { m_debugger->resume(u"next"_s); });
+    add(run, u"Step into"_s, QKeySequence(Qt::Key_F11), [this] { m_debugger->resume(u"stepIn"_s); });
+    add(run, u"Step out"_s, QKeySequence(u"Shift+F11"_s), [this] { m_debugger->resume(u"stepOut"_s); });
+    add(run, u"Pause"_s, QKeySequence(Qt::Key_F6), [this] { m_debugger->pause(); });
+    run->addSeparator();
     add(run, u"Check for problems"_s, QKeySequence(Qt::Key_F7), [this] { if (auto f = current()) check(f, true); });
     run->addSeparator();
     run->addAction(u"Change how languages run…"_s, this, [this] {
@@ -563,6 +591,7 @@ void Window::menus()
         page(1);
     });
     add(view, u"Git"_s, QKeySequence(u"Ctrl+Shift+G"_s), [this] { page(2); });
+    add(view, u"Run and Debug"_s, QKeySequence(u"Ctrl+Shift+D"_s), [this] { page(3); });
     add(view, u"Side bar"_s, QKeySequence(u"Ctrl+B"_s), [this] { page(m_side->currentIndex()); });
     add(view, u"Problems"_s, QKeySequence(u"Ctrl+Shift+M"_s), [this] { below(m_list); });
     add(view, u"Terminal"_s, QKeySequence(u"Ctrl+`"_s), [this] { shell(); });
@@ -604,7 +633,16 @@ void Window::openFolder(const QString &path)
     const auto folder = QDir(path).canonicalPath();
     if (folder.isEmpty() || folder == m_folder || !closeAll())
         return;
+    stop();
+    for (const auto &file : m_debugger->breaks().keys())
+        m_debugger->setBreaks(file, {});
     m_folder = folder;
+    m_lastProgram.clear();
+    for (const auto &entry : settings(u"Breakpoints"_s).readEntry(folder, QStringList())) {
+        const auto path = folder + u'/' + entry.section(u':', 0, -2);
+        if (QFileInfo(path).isFile())
+            m_debugger->setBreaks(path, m_debugger->breaks().value(path) << entry.section(u':', -1).toInt());
+    }
     m_run->end();
     m_shell->end();
     m_claude->end();
@@ -752,6 +790,23 @@ File *Window::openFile(const QString &given, int line, int column)
         connect(file->document, &KTextEditor::Document::modifiedOnDisk, this,
                 [this, file](KTextEditor::Document *, bool, KTextEditor::Document::ModifiedOnDiskReason why) { changedOnDisk(file, why); });
         connect(file->view, &KTextEditor::View::cursorPositionChanged, this, &Window::refresh);
+        if (const auto language = Languages::find(m_languages, path); language && !language->debug.isEmpty()) {
+            using D = KTextEditor::Document;
+            file->document->setEditableMarks(D::BreakpointActive); // a click left of the line numbers
+            file->document->setMarkDescription(D::BreakpointActive, u"Breakpoint"_s);
+            file->document->setMarkIcon(D::BreakpointActive, drawn(u"breakpoint"_s, "#db4b4b"));
+            file->document->setMarkIcon(D::Execution, drawn(u"here"_s, "#e2bd3a"));
+            showBreaks(file);
+            connect(file->document, &D::marksChanged, this, [this, file](D *d) {
+                QList<int> lines;
+                const auto marks = d->marks();
+                for (auto it = marks.cbegin(); it != marks.cend(); ++it)
+                    if (it.value()->type & D::BreakpointActive)
+                        lines << it.key();
+                std::sort(lines.begin(), lines.end());
+                m_debugger->setBreaks(d->url().toLocalFile(), lines);
+            });
+        }
         check(file);
     }
     m_middle->setCurrentIndex(1);
@@ -807,7 +862,13 @@ void Window::saveAll()
 
 bool Window::closeFile(File *file)
 {
-    if (!file->document->closeUrl()) // asks when there is unsaved work
+    // Closing takes the marks away, but a breakpoint also counts in a closed file.
+    const auto path = file->document->url().toLocalFile();
+    const auto breaks = m_debugger->breaks().value(path);
+    const bool closed = file->document->closeUrl(); // asks when there is unsaved work
+    if (file->title.isEmpty())
+        m_debugger->setBreaks(path, breaks);
+    if (!closed)
         return false;
     m_files.removeOne(file);
     drop(file->checking, this);
@@ -838,6 +899,12 @@ void Window::remember()
                 open << f->document->url().toLocalFile();
     settings(u"Open files"_s).writeEntry(m_folder, open);
     settings(u"Last file"_s).writeEntry(m_folder, current() ? current()->document->url().toLocalFile() : QString());
+    QStringList breaks;
+    for (auto it = m_debugger->breaks().cbegin(); it != m_debugger->breaks().cend(); ++it)
+        for (const int line : it.value())
+            if (it.key().startsWith(m_folder + u'/'))
+                breaks << it.key().mid(m_folder.size() + 1) + u':' + QString::number(line);
+    settings(u"Breakpoints"_s).writeEntry(m_folder, breaks);
     settings().writeEntry("geometry", saveGeometry());
     KSharedConfig::openConfig()->syncNow();
 }
@@ -868,7 +935,7 @@ void Window::refresh()
     const auto at = file ? file->view->cursorPosition() : Cursor();
     m_place->setText(file ? u"Ln %1, Col %2"_s.arg(at.line() + 1).arg(at.column() + 1) : QString());
     const bool open[] = {m_side->isVisible() && m_side->currentIndex() == 0, m_side->isVisible() && m_side->currentIndex() == 1, m_side->isVisible() && m_side->currentIndex() == 2,
-                         m_claude->isVisible(), m_below->isVisible() && m_below->currentWidget() == m_shell, false};
+                         m_side->isVisible() && m_side->currentIndex() == 3, m_claude->isVisible(), m_below->isVisible() && m_below->currentWidget() == m_shell, false};
     for (int i = 0; i < m_buttons.size(); ++i)
         m_buttons[i]->setChecked(open[i]);
     if (file && file->problems && file->problems->list().size())
@@ -1143,35 +1210,316 @@ void Window::showProblems()
     m_below->setTabText(0, count ? u"Problems (%1)"_s.arg(count) : u"Problems"_s);
 }
 
-void Window::run()
+File *Window::program(const Language *&language)
 {
     auto file = current();
-    const auto path = file ? file->document->url().toLocalFile() : QString();
-    const auto language = Languages::find(m_languages, path);
+    language = file ? Languages::find(m_languages, file->document->url().toLocalFile()) : nullptr;
+    // From a Java file that cannot be started by itself: the one you started before.
+    static const QRegularExpression start(u"\\bvoid\\s+main\\s*\\("_s);
+    if (language && language->name == u"Java" && !file->document->text().contains(start))
+        if (auto last = of(m_lastProgram))
+            file = last;
     if (!language || language->run.isEmpty()) {
         m_message->setText(u"The editor does not know how to run this kind of file."_s);
-        return;
+        return nullptr;
     }
     if (file->conflict) {
         m_message->setText(u"First choose which version of this file to keep."_s);
-        return;
+        return nullptr;
     }
+    m_lastProgram = file->document->url().toLocalFile();
     saveAll();
-    const auto vars = Languages::variables(path, m_folder, fresh(), file->document->text());
+    return file;
+}
+
+// Starts it in the Run tab, which stays open until you have read the end.
+bool Window::inTerminal(const QStringList &command, const QString &folder)
+{
+    m_below->setCurrentWidget(m_run);
+    m_below->show();
+    const bool started = m_run->start(QStringList{u"bash"_s, u"-c"_s,
+                                      u"exec 3>&2 2>/dev/null\n\"$@\" 2>&3\ncode=$?\n" // bash itself keeps quiet about a stopped program
+                                      "if [ $code = 0 ]; then printf '\\n\\033[32mFinished.\\033[0m Press a key to close.'\n"
+                                      "elif [ $code = 137 ] || [ $code = 143 ]; then printf '\\nStopped. Press a key to close.'\n"
+                                      "else printf '\\n\\033[31mStopped with code %s.\\033[0m Press a key to close.' $code; fi\nread -rsn1"_s, u"run"_s} + command, folder);
+    if (!started)
+        m_message->setText(u"The terminal could not be opened."_s);
+    return started;
+}
+
+static QStringList with(const QMap<QString, QString> &vars, const QString &script)
+{
+    QStringList command{u"env"_s};
+    for (auto it = vars.cbegin(); it != vars.cend(); ++it)
+        command << it.key() + u'=' + it.value();
+    return command << u"bash"_s << u"-c"_s << script;
+}
+
+void Window::run()
+{
+    const Language *language = nullptr;
+    auto file = program(language);
+    if (!file)
+        return;
+    stop();
+    const auto vars = Languages::variables(m_lastProgram, m_folder, fresh(), file->document->text());
     if (language->run.contains(u"$PROJECT") && vars[u"PROJECT"_s].isEmpty()) {
         m_message->setText(u"There is no .csproj project around this file."_s);
         return;
     }
-    QStringList command{u"env"_s};
-    for (auto it = vars.cbegin(); it != vars.cend(); ++it)
-        command << it.key() + u'=' + it.value();
-    command << u"bash"_s << u"-c"_s
-            << u"("_s + language->run + u"\n)\ncode=$?\nif [ $code = 0 ]; then printf '\\n\\033[32mFinished.\\033[0m Press a key to close.'\n"
-                                        "else printf '\\n\\033[31mStopped with code %s.\\033[0m Press a key to close.' $code; fi\nread -rsn1"_s;
-    m_below->setCurrentWidget(m_run);
+    inTerminal(with(vars, language->run), vars[u"DIR"_s]);
+}
+
+// ── debugging ───────────────────────────────────────────────────────────────
+void Window::go()
+{
+    if (m_debugger->state() == Debugger::Paused)
+        return m_debugger->resume();
+    if (m_debugger->state() != Debugger::Off)
+        return;
+    const auto file = current();
+    const auto language = file ? Languages::find(m_languages, file->document->url().toLocalFile()) : nullptr;
+    language && !language->debug.isEmpty() && !m_debugger->breaks().isEmpty() ? debug() : run();
+}
+
+void Window::stop()
+{
+    ++m_attempt;
+    drop(m_building, this);
+    if (m_debugger->state() == Debugger::Off)
+        return m_run->end();
+    m_debugger->stop();
+}
+
+void Window::toggleBreak()
+{
+    using D = KTextEditor::Document;
+    auto file = current();
+    if (!file || !(file->document->editableMarks() & D::BreakpointActive)) {
+        m_message->setText(u"This kind of file cannot be debugged here."_s);
+        return;
+    }
+    const int line = file->view->cursorPosition().line();
+    file->document->mark(line) & D::BreakpointActive ? file->document->removeMark(line, D::BreakpointActive) : file->document->addMark(line, D::BreakpointActive);
+}
+
+void Window::showBreaks(File *file)
+{
+    using D = KTextEditor::Document;
+    const auto lines = m_debugger->breaks().value(file->document->url().toLocalFile());
+    for (int i = 0; i < file->document->lines(); ++i)
+        if (file->document->mark(i) & D::BreakpointActive && !lines.contains(i))
+            file->document->removeMark(i, D::BreakpointActive);
+    for (const int line : lines)
+        if (line < file->document->lines())
+            file->document->addMark(line, D::BreakpointActive);
+}
+
+void Window::explain(const QString &trouble)
+{
+    m_debugger->stop();
+    m_message->setText(trouble);
+    m_console->say(trouble + u'\n', "#f7768e");
+    m_below->setCurrentWidget(m_console);
     m_below->show();
-    if (!m_run->start(command, vars[u"DIR"_s]))
-        m_message->setText(u"The terminal could not be opened."_s);
+}
+
+void Window::debug()
+{
+    const Language *language = nullptr;
+    auto file = program(language);
+    if (!file)
+        return;
+    if (language->debug.isEmpty())
+        return run();
+    stop();
+    m_run->end();
+    const auto vars = Languages::variables(m_lastProgram, m_folder, fresh(), file->document->text());
+    if (language->build.contains(u"$PROJECT") && vars[u"PROJECT"_s].isEmpty()) {
+        m_message->setText(u"There is no .csproj project around this file."_s);
+        return;
+    }
+    m_console->clear();
+    m_looked = false;
+    m_debugger->prepare();
+    m_message->setText(u"Starting…"_s);
+    if (language->build.isEmpty())
+        return hold(*language, vars);
+    auto process = m_building = new QProcess(this);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    process->setWorkingDirectory(vars[u"DIR"_s]);
+    connect(process, &QProcess::finished, this, [this, process, language = *language, vars, file = QPointer(file->document)](int code) {
+        m_building = nullptr;
+        process->deleteLater();
+        if (code == 0)
+            return hold(language, vars);
+        const auto output = QString::fromUtf8(process->readAll());
+        m_console->say(output);
+        explain(u"It has errors, so it was not started."_s);
+        for (const auto &p : Languages::problems(language, output, vars))
+            if (p.error) {
+                openFile(p.file, p.line, qMax(0, p.column));
+                break;
+            }
+    });
+    const auto command = with(vars, language->build);
+    process->start(command.first(), command.mid(1));
+    process->closeWriteChannel();
+}
+
+void Window::hold(const Language &language, const QMap<QString, QString> &vars)
+{
+    if (language.debug == u"python") {
+        const QFileInfo own(vars[u"ROOT"_s] + u"/.venv/bin/python"_s); // the project's own Python
+        return m_debugger->start({u"debugpy-adapter"_s}, u"launch"_s,
+                                 {{u"type"_s, u"python"_s}, {u"name"_s, u"Python"_s}, {u"program"_s, vars[u"FILE"_s]}, {u"cwd"_s, vars[u"DIR"_s]}, {u"python"_s, QJsonArray{own.isExecutable() ? own.filePath() : u"python3"_s}},
+                                  {u"console"_s, u"integratedTerminal"_s}, {u"justMyCode"_s, true}});
+    }
+
+    if (language.debug == u"dotnet") {
+        // It starts in the terminal and waits there until the debugger holds it (data/wait.cs).
+        auto own = vars;
+        const auto note = vars[u"OUT"_s] + u"/number"_s;
+        own[u"GENESIS_WAIT"_s] = note;
+        own[u"DOTNET_STARTUP_HOOKS"_s] = QString::fromLatin1(GENESIS_SHARP_WAIT);
+        if (!inTerminal(with(own, language.start), vars[u"DIR"_s]))
+            return m_debugger->stop();
+        auto look = new QTimer(this);
+        look->setInterval(30);
+        connect(look, &QTimer::timeout, this, [this, look, note, attempt = m_attempt, tries = 0]() mutable {
+            QFile file(note);
+            const bool there = file.open(QIODevice::ReadOnly);
+            if (attempt == m_attempt && !there && ++tries < 700)
+                return;
+            look->deleteLater();
+            look->stop();
+            if (attempt != m_attempt)
+                return;
+            if (!there)
+                return explain(u"The program did not start."_s);
+            m_debugger->start({u"netcoredbg"_s, u"--interpreter=vscode"_s}, u"attach"_s,
+                              {{u"type"_s, u"coreclr"_s}, {u"processId"_s, file.readAll().trimmed().toInt()}, {u"justMyCode"_s, true}});
+        });
+        return look->start();
+    }
+
+    // Java: the language server has the debugger inside.
+    Server *server = nullptr;
+    for (auto f : std::as_const(m_files))
+        if (f->server && f->server->language().debug == language.debug)
+            server = f->server;
+    if (!server)
+        return explain(u"Debugging Java needs its language support, and that is not running for this folder."_s);
+    const auto start = [this, server, vars, attempt = m_attempt] {
+        const QJsonObject launch{{u"type"_s, u"java"_s}, {u"name"_s, u"Java"_s}, {u"mainClass"_s, vars[u"CLASS"_s]}, {u"classPaths"_s, QJsonArray{vars[u"OUT"_s]}}, {u"modulePaths"_s, QJsonArray()},
+                                 {u"sourcePaths"_s, QJsonArray{vars[u"SRC"_s]}}, {u"cwd"_s, vars[u"DIR"_s]}, {u"console"_s, u"integratedTerminal"_s},
+                                 {u"javaExec"_s, QStandardPaths::findExecutable(u"java"_s)}, {u"shortenCommandLine"_s, u"none"_s},
+                                 {u"stepFilters"_s, QJsonObject{{u"skipClasses"_s, QJsonArray{u"$JDK"_s}}, {u"skipSynthetics"_s, true}}}};
+        server->ask(u"workspace/executeCommand"_s, {{u"command"_s, u"vscode.java.startDebugSession"_s}, {u"arguments"_s, QJsonArray()}}, [this, launch, attempt](const QJsonValue &port) {
+            if (attempt != m_attempt)
+                return;
+            port.toInt() ? m_debugger->start(port.toInt(), u"launch"_s, launch) : explain(u"The Java debugger did not start."_s);
+        });
+    };
+    if (server->ready())
+        return start();
+    m_message->setText(u"Java is still reading your project. It starts right after."_s);
+    connect(server, &Server::changed, m_debugger, [this, server, start, attempt = m_attempt] {
+        if (attempt == m_attempt && server->ready())
+            start();
+    }, Qt::SingleShotConnection);
+}
+
+// The buttons beside the green one while something is held.
+QWidget *Window::steps()
+{
+    auto all = new QWidget;
+    all->setObjectName(u"steps"_s);
+    auto row = new QHBoxLayout(all);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(0);
+    const auto add = [&](const QString &icon, const char *color, const QString &hint, auto act) {
+        auto b = new QToolButton;
+        b->setIcon(drawn(icon, color));
+        b->setIconSize({18, 18});
+        b->setToolTip(hint);
+        b->setAccessibleName(hint);
+        b->setFocusPolicy(Qt::NoFocus);
+        connect(b, &QToolButton::clicked, this, act);
+        row->addWidget(b);
+        b->hide();
+        m_stepButtons << b;
+    };
+    add(u"continue"_s, "#7aa2f7", u"Continue (F5)"_s, [this] { go(); });
+    add(u"pause"_s, "#7aa2f7", u"Pause (F6)"_s, [this] { m_debugger->pause(); });
+    add(u"over"_s, "#7aa2f7", u"Step over (F10)"_s, [this] { m_debugger->resume(u"next"_s); });
+    add(u"into"_s, "#7aa2f7", u"Step into (F11)"_s, [this] { m_debugger->resume(u"stepIn"_s); });
+    add(u"out"_s, "#7aa2f7", u"Step out (Shift+F11)"_s, [this] { m_debugger->resume(u"stepOut"_s); });
+    add(u"restart"_s, "#9ece6a", u"Restart (Ctrl+Shift+F5)"_s, [this] { debug(); });
+    add(u"stop"_s, "#f7768e", u"Stop (Shift+F5)"_s, [this] { stop(); });
+    row->addWidget(m_runButton);
+
+    connect(m_debugger, &Debugger::terminal, this, [this](const QStringList &command, const QString &folder, const QJsonObject &environment) {
+        QStringList whole{u"env"_s};
+        for (auto it = environment.begin(); it != environment.end(); ++it)
+            if (it.value().isString())
+                whole << it.key() + u'=' + it.value().toString();
+        inTerminal(whole + command, folder.isEmpty() ? m_folder : folder);
+    });
+    connect(m_debugger, &Debugger::failed, this, &Window::explain);
+    connect(m_debugger, &Debugger::stopped, this, &Window::stands);
+    connect(m_debugger, &Debugger::chosen, this, [this] {
+        const auto frame = m_debugger->frames().value(m_debugger->frame());
+        for (auto f : std::as_const(m_files))
+            if (f->title.isEmpty())
+                for (const auto m : f->document->marks().values())
+                    if (m->type & KTextEditor::Document::Execution)
+                        f->document->removeMark(m->line, KTextEditor::Document::Execution);
+        if (frame.file.isEmpty())
+            return;
+        if (auto f = openFile(frame.file, frame.line, 0)) {
+            f->view->setCursorPosition({frame.line, qMax(0, int(f->document->line(frame.line).size() - f->document->line(frame.line).trimmed().size()))});
+            f->document->addMark(frame.line, KTextEditor::Document::Execution);
+        }
+    });
+    connect(m_debugger, &Debugger::changed, this, [this, all] {
+        const auto state = m_debugger->state();
+        for (int i = 0; i < m_stepButtons.size(); ++i) {
+            m_stepButtons[i]->setVisible(state != Debugger::Off && (i != (state == Debugger::Paused ? 1 : 0)));
+            m_stepButtons[i]->setEnabled(i > 4 || state == Debugger::Paused || (i == 1 && state == Debugger::Running));
+        }
+        m_runButton->setVisible(state == Debugger::Off);
+        // The tab row does not notice by itself that its corner has another size.
+        all->adjustSize();
+        QResizeEvent again(m_tabs->size(), m_tabs->size());
+        QCoreApplication::sendEvent(m_tabs, &again);
+        if (state != Debugger::Paused)
+            for (auto f : std::as_const(m_files))
+                for (const auto m : f->document->marks().values())
+                    if (m->type & KTextEditor::Document::Execution)
+                        f->document->removeMark(m->line, KTextEditor::Document::Execution);
+        m_message->setText(state == Debugger::Starting ? u"Starting…"_s : state == Debugger::Running ? u"Running"_s : state == Debugger::Paused ? u"Paused"_s : QString());
+        if (state == Debugger::Running)
+            m_run->setFocus(); // so that you can answer when it asks for input
+        refresh();
+    });
+    return all;
+}
+
+void Window::stands(const QString &why)
+{
+    if (!std::exchange(m_looked, true)) {
+        m_side->setCurrentIndex(3);
+        m_side->show();
+        refresh();
+    }
+    if (!why.isEmpty()) {
+        m_console->say(why + u'\n', "#f7768e");
+        m_below->setCurrentWidget(m_console);
+        m_below->show();
+    }
+    m_message->setText(why.isEmpty() ? u"Paused"_s : why.section(u'\n', 0, 0).left(200));
+    activateWindow();
 }
 
 void Window::shell()
@@ -1228,7 +1576,10 @@ void Window::attach(File *file)
         return;
     auto &server = m_servers[language->server];
     if (!server) {
-        server = new Server(*language, m_folder, this);
+        auto own = *language;
+        if (own.debug == u"java" && QFileInfo::exists(QString::fromLatin1(GENESIS_JAVA_DEBUG)))
+            own.settings[u"bundles"_s] = QJsonArray{QString::fromLatin1(GENESIS_JAVA_DEBUG)};
+        server = new Server(own, m_folder, this);
         connect(server, &Server::changed, this, [this, s = server] {
             for (auto f : std::as_const(m_files))
                 if (f->server == s)
@@ -1262,6 +1613,12 @@ void Window::attach(File *file)
     file->server = server;
     server->add(file->document);
     file->smart = new Smart(file->view, server, file->problems);
+    file->smart->value = [this](const QString &name, const std::function<void(const QString &)> &answer) {
+        if (m_debugger->state() != Debugger::Paused)
+            return false;
+        m_debugger->evaluate(name, u"hover"_s, [answer](const QJsonObject &body, const QString &error) { answer(error.isEmpty() ? body[u"result"].toString() : QString()); });
+        return true;
+    };
 }
 
 void Window::detach(File *file)

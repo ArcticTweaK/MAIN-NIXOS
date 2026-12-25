@@ -16,9 +16,12 @@
   jdt-language-server,
   luau,
   luau-lsp,
+  netcoredbg,
   nixd,
+  python3Packages,
   ripgrep,
   ruff,
+  runCommand,
   typescript-language-server,
   vscode-extensions,
   vscode-langservers-extracted,
@@ -55,6 +58,15 @@ let
       exec ${lib.getExe csharp-ls} "$@"
     '';
 
+  # Lets a C# program wait for its debugger, see data/wait.cs.
+  sharpWait = runCommand "genesis-wait" { sdk = dotnetCorePackages.sdk_10_0; } ''
+    root=$sdk/share/dotnet
+    export HOME=$TMPDIR DOTNET_CLI_TELEMETRY_OPTOUT=1
+    mkdir $out
+    $root/dotnet $root/sdk/*/Roslyn/bincore/csc.dll -nologo -target:library -optimize+ -deterministic \
+      -out:$out/genesis-wait.dll $(printf -- '-r:%s ' $root/packs/Microsoft.NETCore.App.Ref/*/ref/net10.0/*.dll) ${./data/wait.cs}
+  '';
+
   # They know what a name means: suggestions, errors, definitions. Each starts
   # with the first file of its language and ends with the last.
   servers = [
@@ -63,13 +75,22 @@ let
     csharp
     jdt-language-server
     luau-lsp
+    netcoredbg # the C# debugger
     nixd
+    python3Packages.debugpy # the Python debugger
     typescript-language-server
     vscode-langservers-extracted
   ];
 in
 stdenv.mkDerivation {
-  passthru = { inherit engine servers csharp; };
+  passthru = {
+    inherit
+      engine
+      servers
+      csharp
+      sharpWait
+      ;
+  };
   pname = "empyrean-genesis";
   version = "0.1.0";
 
@@ -105,7 +126,12 @@ stdenv.mkDerivation {
   # The file icons of VS Code's most used icon set (MIT).
   cmakeFlags = [
     "-DGENESIS_ICONS=${vscode-extensions.vscode-icons-team.vscode-icons}/share/vscode/extensions/vscode-icons-team.vscode-icons"
+    "-DGENESIS_SHARP_WAIT=${sharpWait}/genesis-wait.dll"
   ];
+  # The Java debugger is a plugin of the Java server; its name has the version in it.
+  preConfigure = ''
+    cmakeFlagsArray+=("-DGENESIS_JAVA_DEBUG=$(echo ${vscode-extensions.vscjava.vscode-java-debug}/share/vscode/extensions/vscjava.vscode-java-debug/server/com.microsoft.java.debug.plugin-*.jar)")
+  '';
 
   doCheck = true;
   nativeCheckInputs = tools;
@@ -115,6 +141,14 @@ stdenv.mkDerivation {
     export QT_PLUGIN_PATH=${kdePackages.qtbase}/${kdePackages.qtbase.qtPluginPrefix}:${kdePackages.qtsvg}/${kdePackages.qtbase.qtPluginPrefix}
     ./genesis-tests
     runHook postCheck
+  '';
+
+  # Nix only keeps what it can read in the program. Qt's own kind of text hides a
+  # path from it, and a cleanup would then delete the debuggers.
+  postFixup = ''
+    for need in ${sharpWait} ${vscode-extensions.vscjava.vscode-java-debug} ${vscode-extensions.vscode-icons-team.vscode-icons}; do
+      grep -aqF "$need" $out/bin/.empyrean-genesis-wrapped || { echo "not kept: $need"; exit 1; }
+    done
   '';
 
   # --suffix: the computer's own tools come first.
