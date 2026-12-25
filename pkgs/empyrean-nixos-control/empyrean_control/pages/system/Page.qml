@@ -10,9 +10,9 @@ Page {
     readonly property var s: sys.value || ({ generations: [], inputs: [], repo: null })
     readonly property var cand: Engine.candidate
     readonly property var pkgs: s.inputs.find(i => i.name === "nixpkgs")
-    readonly property bool working: App.busy(["build", "apply", "try", "boot", "update", "undo-update", "generation", "set-option", "commit", "push", "clean", "emergency-clean"])
+    readonly property bool working: App.busy(["build", "apply", "try", "boot", "update", "undo-update", "generation", "delete-generation", "save-config", "undo-save", "commit", "push", "clean", "emergency-clean"])
     property int comparing: 0
-    Fetch { id: sys; call: "system"; after: ["build", "apply", "try", "boot", "update", "undo-update", "generation", "set-option", "commit", "push", "clean", "emergency-clean"] }
+    Fetch { id: sys; call: "system"; after: ["build", "apply", "try", "boot", "update", "undo-update", "generation", "delete-generation", "save-config", "undo-save", "commit", "push", "clean", "emergency-clean"] }
     Fetch { id: cmp; call: "compare"; active: page.comparing > 0; args: { const now = page.s.generations.find(g => g.current); return { older: page.comparing, newer: now ? now.number : 0 } } }
 
     Panel {
@@ -94,12 +94,15 @@ Page {
                 spacing: 10
                 Layout.fillWidth: true
                 Line {
-                    title: "Generation " + gen.modelData.number + (gen.modelData.current ? ", running now" : gen.modelData.booted ? ", started at boot" : "")
+                    title: "Generation " + gen.modelData.number + (gen.modelData.current ? ", running now" : gen.modelData.booted ? ", started at boot" : "") + (gen.modelData.default && !gen.modelData.current ? ", starts next" : "")
                     detail: Theme.day(gen.modelData.created) + "   kernel " + gen.modelData.kernel + "   " + gen.modelData.version
                     lead: Icon { name: gen.modelData.current ? "circle-check" : "history"; color: gen.modelData.current ? Theme.ok : Theme.mute }
                     Btn { visible: !gen.modelData.current; text: page.comparing === gen.modelData.number ? "Hide" : "Compare"; onClicked: page.comparing = page.comparing === gen.modelData.number ? 0 : gen.modelData.number }
                     Btn { visible: !gen.modelData.current; text: "Go back"; enabled: !page.working
                         onClicked: App.run("generation", { number: gen.modelData.number }, "Your computer switches to generation " + gen.modelData.number + " from " + Theme.day(gen.modelData.created) + " and starts with it from now on. Your files are not touched.") }
+                    Btn { visible: !gen.modelData.current && !gen.modelData.default; text: "Delete"; glyph: "trash-2"; enabled: !page.working
+                        onClicked: App.run("delete-generation", { number: gen.modelData.number }, "Generation " + gen.modelData.number + " from " + Theme.day(gen.modelData.created) + " leaves this list and the boot menu. You cannot go back to it."
+                            + (gen.modelData.booted ? " This is the one your computer last started with, so it is known to work." : "") + (page.s.generations.length === 2 ? " After this there is no older system left to go back to." : "")) }
                 }
                 ColumnLayout {
                     visible: page.comparing === gen.modelData.number

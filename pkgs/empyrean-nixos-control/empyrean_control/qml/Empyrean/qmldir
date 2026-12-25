@@ -1,6 +1,7 @@
 module Empyrean
 singleton Theme 1.0 Theme.qml
 singleton App 1.0 App.qml
+singleton Plan 1.0 Plan.qml
 Icon 1.0 Icon.qml
 Label 1.0 Label.qml
 Btn 1.0 Btn.qml

@@ -22,7 +22,7 @@ ColumnLayout {
             spacing: 14
             Layout.fillWidth: true
             Label { text: modelData.tag; kind: "small"; color: modelData.tint; Layout.preferredWidth: 64 }
-            Label { text: modelData.name; Layout.preferredWidth: Math.min(260, root.width * 0.3); elide: Text.ElideRight; wrapMode: Text.NoWrap }
+            Label { text: modelData.name; Layout.preferredWidth: 220; elide: Text.ElideRight; wrapMode: Text.NoWrap }
             Label { text: modelData.text; kind: "mono"; color: Theme.mute; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
         }
     }

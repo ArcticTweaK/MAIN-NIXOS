@@ -5,93 +5,70 @@ import Empyrean
 
 Item {
     id: page
-    property string view: "switches"
-    property string open: ""
-    readonly property bool working: App.busy(["build", "apply", "try", "boot", "update", "undo-update", "generation", "set-option", "commit"])
-    readonly property var rows: {
-        const terms = words.text.toLowerCase().split(/\s+/).filter(t => t)
-        return (all.value || []).filter(o => {
-            if (view === "switches" && !o.editable) return false
-            if (view === "mine" && !o.here) return false
-            const hay = (o.name + " " + o.about).toLowerCase()
-            return terms.every(t => hay.includes(t))
-        }).map(o => Object.assign({ group: o.name.split(".")[1] }, o))
+    property string view: "map"
+    property string file: ""          // the open module; empty shows the views
+    property string option: ""
+    property string key: ""
+    readonly property bool searching: words.text.trim().length > 1
+    readonly property var stats: Plan.map.value ? Plan.map.value.stats : null
+
+    function show(file, option, key) { page.option = option || ""; page.key = key || ""; page.file = file }
+    function follow() {
+        const t = Plan.target
+        if (!t) return
+        Plan.target = null
+        const o = t.option ? Plan.byName[t.option] : null
+        show(t.file || (o ? o.declared[0] : ""), t.option, t.key)
     }
-    function show(v) { return v === null || v === undefined ? "not set" : Array.isArray(v) ? (v.length ? v.join(", ") : "empty") : v === true ? "on" : v === false ? "off" : v === "" ? "empty" : String(v) }
-    Fetch { id: all; call: "options"; after: ["set-option", "update", "undo-update"] }
+    Component.onCompleted: { Plan.wanted = true; follow() }
+    Connections { target: Plan; function onTargetChanged() { page.follow() } }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 32; anchors.rightMargin: 32; anchors.topMargin: 28
-        spacing: 14
+        spacing: 0
         ColumnLayout {
-            spacing: 4
-            Label { text: "Settings"; kind: "big" }
-            Label { Layout.fillWidth: true; Layout.maximumWidth: 720; color: Theme.mute; text: "Your NixOS options. A switch edits your host file and checks the whole config; if that check fails, the file is put back. Nothing takes effect until you build and apply." }
-        }
-        RowLayout {
-            spacing: 12
-            Field { id: words; glyph: "search"; placeholderText: "Search " + (all.value ? all.value.length : "") + " options"; Layout.fillWidth: true }
-            Segments { value: page.view; options: [{ key: "switches", text: "Switches" }, { key: "mine", text: "Set by me" }, { key: "all", text: "All" }]; onPicked: key => page.view = key }
-            Btn { visible: Engine.candidate !== null || (all.value !== null); glyph: "hammer"; text: "Build"; enabled: !page.working; onClicked: { App.run("build"); App.go("system") } }
-        }
-        ListView {
-            id: list
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            clip: true
-            model: page.rows
-            spacing: 4
-            bottomMargin: 30
-            boundsBehavior: Flickable.StopAtBounds
-            C.ScrollBar.vertical: C.ScrollBar {}
-            delegate: ColumnLayout {
-                id: row
-                required property var modelData
-                required property int index
-                readonly property bool first: index === 0 || page.rows[index - 1].group !== modelData.group
-                readonly property bool expanded: page.open === modelData.name
-                width: list.width - 16
-                spacing: 4
-                Label { visible: row.first; text: ({ apps: "Apps", core: "Core", desktop: "Desktop", disk: "Disk", gaming: "Gaming", gpu: "Graphics", network: "Network", security: "Security", virt: "Virtual machines" })[row.modelData.group] || row.modelData.group; kind: "title"; Layout.topMargin: 18; Layout.bottomMargin: 4 }
-                Rectangle {
-                    color: Theme.p1
-                    radius: 10
+            visible: page.file === ""
+            spacing: 14
+            Layout.leftMargin: 32; Layout.rightMargin: 32; Layout.topMargin: 20; Layout.bottomMargin: 10
+            RowLayout {
+                spacing: 20
+                ColumnLayout {
+                    spacing: 2
                     Layout.fillWidth: true
-                    implicitHeight: inside.implicitHeight + 24
-                    ColumnLayout {
-                        id: inside
-                        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12; leftMargin: 16 }
-                        spacing: 8
-                        RowLayout {
-                            spacing: 12
-                            ColumnLayout {
-                                spacing: 1
-                                Layout.fillWidth: true
-                                Label { text: row.modelData.name.split(".").slice(2).join(".") || row.modelData.name; font.weight: Font.Medium; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
-                                Label { visible: !row.expanded && text !== ""; text: row.modelData.about.replace(/^Whether to enable /, "").split(/\n\n|\.\s/)[0].replace(/\s+/g, " ").replace(/\.$/, ""); kind: "small"; Layout.fillWidth: true; elide: Text.ElideRight; wrapMode: Text.NoWrap }
-                            }
-                            Label { visible: !row.modelData.editable; text: row.modelData.secret ? "hidden" : page.show(row.modelData.value); color: Theme.mute; Layout.maximumWidth: 300; elide: Text.ElideRight; wrapMode: Text.NoWrap }
-                            Toggle {
-                                visible: row.modelData.editable
-                                on: row.modelData.value === true
-                                name: row.modelData.name
-                                enabled: !page.working
-                                onAsked: value => App.run("set-option", { name: row.modelData.name, value: value }, (value ? "Turn on " : "Turn off ") + row.modelData.name + " in your config? You still build and apply afterwards.")
-                            }
-                            IconBtn { glyph: row.expanded ? "chevron-down" : "chevron-right"; tip: row.expanded ? "Less" : "More"; onClicked: page.open = row.expanded ? "" : row.modelData.name }
-                        }
-                        ColumnLayout {
-                            visible: row.expanded
-                            spacing: 6
-                            Label { text: row.modelData.about || "No description."; color: Theme.mute; Layout.fillWidth: true; Layout.maximumWidth: 760 }
-                            Label { text: row.modelData.name; kind: "mono"; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
-                            Label { kind: "small"; Layout.fillWidth: true; text: "Now " + (row.modelData.secret ? "hidden" : page.show(row.modelData.value)) + ". Default " + page.show(row.modelData.default) + ". Defined in " + (row.modelData.declared[0] || "?") + (row.modelData.here ? ", set in your host file." : ".") }
-                        }
+                    Label { text: "Blueprint"; kind: "big"; Accessible.role: Accessible.Heading }
+                    Label {
+                        Layout.fillWidth: true; color: Theme.mute; font.pixelSize: 14; wrapMode: Text.NoWrap; elide: Text.ElideRight
+                        text: !page.stats ? "Reading your config…" : page.stats.files + " files, " + (Plan.all.length || "…") + " settings, " + page.stats.packages + " packages"
                     }
                 }
+                Item { id: roomy; visible: page.width >= 1000; implicitHeight: 38; implicitWidth: 270 }
+                Segments {
+                    value: page.view
+                    options: [{ key: "map", text: "Map" }, { key: "settings", text: "Settings" }, { key: "mine", text: "Set by me" }, { key: "packages", text: "Packages" }]
+                    onPicked: key => { page.view = key; words.text = "" }
+                }
             }
-            Empty { fetch: all; width: parent.width; y: 30; visible: all.value === null || list.count === 0; empty: "Nothing matches that search." }
+            Field { id: words; parent: page.width >= 1000 ? roomy : narrow; anchors.fill: parent; glyph: "search"; placeholderText: page.view === "packages" ? "Find a package" : "Find anything"; Keys.onEscapePressed: text = "" }
+            Item { id: narrow; visible: page.width < 1000; implicitHeight: 38; Layout.fillWidth: true }
+        }
+        Loader {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            sourceComponent: page.file !== "" ? moduleView : page.view === "map" && !page.searching ? mapView : foundView
+        }
+        DraftBar { Layout.fillWidth: true }
+    }
+
+    Component { id: mapView; Map { onOpened: file => page.show(file) } }
+    Component { id: foundView; Found { view: page.view; words: page.searching ? words.text : ""; onOpened: (file, option, key) => page.show(file, option, key) } }
+    Component {
+        id: moduleView
+        Module {
+            file: page.file
+            option: page.option
+            entry: page.key
+            onBack: page.file = ""
+            onOpened: (file, option) => page.show(file, option)
         }
     }
 }

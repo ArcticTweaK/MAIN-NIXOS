@@ -59,6 +59,14 @@ lock() {
 cmd_setup() {
   [ -t 0 ] || die "setup asks questions, so run it in a terminal"
   mkdir -p "$state"
+  # Without a keyring the login below would open a browser and then be lost.
+  local answer
+  answer=$(proton-drive filesystem list "$remote_root" --json 2>&1) || true
+  if [[ "$answer" == *"session from secrets"* ]]; then
+    die "KDE's password storage is not reachable, and Proton Drive keeps its login there.
+Log out and back in, then try again. If it stays like this, look at
+[org.freedesktop.secrets] in ~/.config/kwalletrc: apiEnabled must be true."
+  fi
   # Sign in first: only then can we see whether a backup is already up there.
   if signed_in; then
     say "Proton Drive: already signed in."

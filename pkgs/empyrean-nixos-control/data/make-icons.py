@@ -11,7 +11,7 @@ NAMES = """house activity heart-pulse layers sliders-horizontal hard-drive cloud
 gamepad-2 sparkles settings search chevron-right chevron-left chevron-down x check play square refresh-cw terminal
 trash-2 git-commit-horizontal git-branch triangle-alert circle-alert info circle-check download rotate-ccw history
 folder file cpu memory-stick thermometer arrow-up arrow-down upload power lock puzzle package plus external-link
-user hammer eraser key-round gauge monitor""".split()
+user hammer eraser key-round gauge monitor globe palette wrench code pencil undo-2 minus map arrow-left eye save""".split()
 
 out = Path(__file__).parent.parent / "empyrean_control/qml/Empyrean"
 font = TTFont(sys.argv[1])

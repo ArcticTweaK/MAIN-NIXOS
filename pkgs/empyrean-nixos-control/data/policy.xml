@@ -3,9 +3,11 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <vendor>Empyrean NixOS Control</vendor>
-  <action id="org.empyrean.control.helper">
-    <description>Change this computer's NixOS system</description>
-    <message>Empyrean NixOS Control wants to change the system</message>
+  <!-- One action per verb of helper.py. pkexec takes the first action that fits, so
+       none may match the helper without naming its verb. -->
+  <action id="org.empyrean.control.activate">
+    <description>Switch this computer to a system you built</description>
+    <message>Empyrean NixOS Control: switch this computer to a system you built</message>
     <icon_name>empyrean-nixos-control</icon_name>
     <defaults>
       <allow_any>no</allow_any>
@@ -13,5 +15,66 @@
       <allow_active>auth_admin</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">@helper@</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">activate</annotate>
+  </action>
+  <action id="org.empyrean.control.generation">
+    <description>Go back to an older system</description>
+    <message>Empyrean NixOS Control: go back to an older system</message>
+    <icon_name>empyrean-nixos-control</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@helper@</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">generation</annotate>
+  </action>
+  <action id="org.empyrean.control.emergency-clean">
+    <description>Delete every older system</description>
+    <message>Empyrean NixOS Control: delete every older system</message>
+    <icon_name>empyrean-nixos-control</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@helper@</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">emergency-clean</annotate>
+  </action>
+  <action id="org.empyrean.control.delete-generation">
+    <description>Delete one older system</description>
+    <message>Empyrean NixOS Control: delete one older system</message>
+    <icon_name>empyrean-nixos-control</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@helper@</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">delete-generation</annotate>
+  </action>
+  <action id="org.empyrean.control.service">
+    <description>Run the cleanup or the disk check</description>
+    <message>Empyrean NixOS Control: run the cleanup or the disk check</message>
+    <icon_name>empyrean-nixos-control</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@helper@</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">service</annotate>
+  </action>
+  <action id="org.empyrean.control.reset-failed">
+    <description>Clear failed service markers</description>
+    <message>Empyrean NixOS Control: clear failed service markers</message>
+    <icon_name>empyrean-nixos-control</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@helper@</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">reset-failed</annotate>
   </action>
 </policyconfig>

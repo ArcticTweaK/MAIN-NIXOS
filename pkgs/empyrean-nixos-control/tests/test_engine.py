@@ -1,6 +1,7 @@
 """The real engine over its real socket, with harmless jobs."""
 
 import asyncio
+import inspect
 import json
 import stat
 
@@ -35,7 +36,7 @@ class Client:
 
 
 def with_engine(test):
-    async def body(monkeypatch):
+    async def body(monkeypatch, **fixtures):
         monkeypatch.setattr(health, "everything", lambda: [health.item("x", "health", "X", "ok", "Fine.")])
         engine = server.Engine()
         task = asyncio.create_task(engine.main())
@@ -45,12 +46,14 @@ def with_engine(test):
             await asyncio.sleep(0.02)
         client = Client(*await asyncio.open_unix_connection(str(paths.socket_path()), limit=1 << 22))
         try:
-            await test(engine, client, monkeypatch)
+            await test(engine, client, monkeypatch, **fixtures)
         finally:
             engine.closing.set()
             await asyncio.wait_for(task, 10)
         assert not paths.socket_path().exists()
 
+    if "tmp_path" in inspect.signature(test).parameters:
+        return lambda monkeypatch, tmp_path: asyncio.run(body(monkeypatch, tmp_path=tmp_path))
     return lambda monkeypatch: asyncio.run(body(monkeypatch))
 
 
@@ -118,6 +121,26 @@ async def test_one_system_job_at_a_time_and_stop(engine, client, monkeypatch):
     await asyncio.sleep(0.2)
     assert (await client.ask("stop", id=ident))["ok"]
     assert (await client.finished(ident))["state"] == "stopped"
+
+
+@with_engine
+async def test_exit_codes_of_a_real_admin_process(engine, client, monkeypatch, tmp_path):
+    """Nothing between the exit code and the message is faked: on 2026-12-24 a clean apply (exit 0) said "failed"."""
+    path = "/nix/store/" + "a" * 32 + "-nixos-system-testhost-1"
+    fake = tmp_path / "pkexec"
+    monkeypatch.setattr(jobs, "PKEXEC", str(fake))
+    monkeypatch.setenv("EMPYREAN_CONTROL_HELPER", "/helper")
+    monkeypatch.setattr(jobs.nixos, "resolve", lambda p: path if str(p) == "/run/current-system" else "old")
+    for code, action, params, state in [
+        (0, "apply", {}, "done"), (0, "try", {}, "done"), (0, "boot", {}, "done"), (0, "generation", {"number": 7}, "done"),
+        (0, "clean", {}, "done"), (4, "apply", {}, "warning"), (4, "generation", {"number": 7}, "warning"),
+        (4, "clean", {}, "failed"), (1, "apply", {}, "failed"), (126, "apply", {}, "failed"), (127, "clean", {}, "failed"),
+    ]:  # fmt: skip
+        fake.write_text(f"#!/bin/sh\necho doing it\nexit {code}\n")
+        fake.chmod(0o755)
+        engine.jobs.candidate = {"path": path, "built": 0, "against": "", "changes": {}}
+        job = await client.finished((await client.ask("start", action=action, params=params))["ok"])
+        assert job["state"] == state, (code, action, job["summary"])
 
 
 @with_engine

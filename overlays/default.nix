@@ -10,7 +10,21 @@
 
   # Tweaks to existing nixpkgs packages. Keep each one commented with WHY,
   # and delete it the moment upstream fixes the thing.
-  modifications = _final: prev: {
+  modifications = final: prev: {
+    # mat2 0.15.0 fails its own tests with the exiftool from late December 2026
+    # (JPEG XL files gained an Orientation field), which stopped the whole system
+    # update on 2026-12-24. This is the upstream commit nixpkgs added in PR
+    # 603855. Steps aside by itself once nixpkgs has it (then it carries four
+    # patches, not three); DELETE this block after that.
+    mat2 = prev.mat2.overrideAttrs (old: {
+      patches = old.patches ++ prev.lib.optionals (builtins.length old.patches < 4) [
+        (final.fetchpatch {
+          url = "https://github.com/jvoisin/mat2/commit/4d2ec1523b058629a2b95fac9468d1218d7f7799.patch";
+          hash = "sha256-+YXmPvQIazuHIiDIQYYEZTURBJSM6e7zVElFUZT9WOs=";
+        })
+      ];
+    });
+
     # Breeze without its bundled wallpaper.
     #
     # WHY: this desktop runs one solid-black wallpaper and the chooser should

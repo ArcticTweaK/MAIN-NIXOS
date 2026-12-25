@@ -979,6 +979,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 | Option | File | Type | Default | arctic |
 |---|---|---|---|---|
 | `apps.control.enable` | control.nix | bool | false | **true** (2026-12-24) — Empyrean NixOS Control |
+| `apps.control.passwordlessCleanup` | control.nix | bool | false | **true** (2026-12-24) — no password for cleanup in the app |
 | `apps.browsers.enable` | browsers.nix | bool | false | **true** |
 | `apps.browsers.brave` | browsers.nix | bool | **true** | — |
 | `apps.browsers.tor` | browsers.nix | bool | **true** | — |
@@ -1756,7 +1757,7 @@ outside the flake. The Roblox play VM
 
 **`apps.control` — Empyrean NixOS Control** (2026-12-24). The desktop successor
 to `nix-manage.sh`: live stats and 90 days of history, health checks, build /
-review / apply, generations, the `arctic.*` on/off switches, storage, backups,
+review / apply, generations, the Blueprint (this whole config as an editable map), storage, backups,
 security, sandbox and gaming pages, and pages of your own. Design, safety rules
 and how to add a page: `pkgs/empyrean-nixos-control/README.md`.
 
@@ -1765,14 +1766,15 @@ What the module installs, and why it is split that way:
 - The **app** goes to the primary user only. The sandbox account does not get it.
 - The **engine** is a user service (no Qt, 37 MB, 0.14% of a core when idle).
   `restartIfChanged = false`, because a switch started from the app would
-  otherwise kill the app's own engine halfway. A new version loads at the next
-  login, or with `systemctl --user restart empyrean-control-engine`.
+  otherwise kill the app's own engine halfway. The window restarts it when it
+  sees that a newer version is installed and no job is running.
 - The **polkit rule** goes system-wide, because polkit reads only that path.
   It covers one root helper with fixed verbs (§20.3).
 
-It edits this repository in two places only: `flake.lock` (update, undo) and
-single `true`/`false` words in the host file. A changed switch is evaluated
-against the whole config first and undone if that fails.
+It edits this repository in two ways only: `flake.lock` (update, undo) and saves
+from the Blueprint, which can change any `.nix` file of the config. A save is
+tried on a copy first and written only if the whole system evaluates. The last
+save can be undone. Saving never builds or applies.
 
 Flatpak apps on this host:
 
@@ -1834,6 +1836,10 @@ lives in that user's keyring.
   passed, files byte-identical. A run over the real files measured 21,305 files,
   2.63 GiB, 9 s; a repeat takes 2 s. **The real Proton upload was not tested that
   day**, because it needs the user's login.
+- Needs KWallet's Secret Service interface (`kwalletrc`,
+  `[org.freedesktop.secrets] apiEnabled=true`, set in the manifest under
+  `plasma.extraSettings`). It was off until 2026-12-24, and Proton's tool then
+  fails with "Failed to load session from secrets". ksecretd reads it at login.
 - Not backed up: recordings and montages in `~/media` (168 GB), Steam,
   `~/.var/app`, and everything outside the home folder (§22.1).
 
@@ -2242,7 +2248,7 @@ something is in the closure.
 | `disk/backup.nix` | `empyrean-backup proton-drive-cli` (primary user only; restic is inside the tool) |
 | `security/secureboot.nix` | `sbctl` — installed only when Secure Boot is on, because that is when you need it for verification and recovery |
 | `apps/browsers.nix` | `brave tor-browser` · *ladybird:* `ladybird` |
-| `apps/dev.nix` | `kitty claude-code claude-monitor gh devtoolbox nixd` (nixd since 2026-12-17: the Nix language server for VS Code's Nix IDE; option completion is wired to this flake in the user's settings.json, and it does NOT format, since this repo is not nixfmt-formatted) · *gamedev:* `unityhub` · *chatgpt:* `chatgpt codex` (codex is already inside chatgpt's closure, so it adds 0 bytes) · *editors:* `vscode jetbrains.pycharm` (VS Code replaced VSCodium 2026-12-17: Microsoft's Unity, C# Dev Kit and Pylance extensions run only in VS Code. Plain `vscode`, not `vscode-fhs`: the FHS build's bubblewrap namespace broke ssh (`git push`) and sudo (`manage`) from its terminal; the C# extensions use the system .NET instead) · *dotnet:* `dotnet-sdk_10` |
+| `apps/dev.nix` | `kitty claude-code claude-monitor gh devtoolbox nixd` (nixd since 2026-12-17: the Nix language server for VS Code's Nix IDE; option completion is wired to this flake in the user's settings.json, and it does NOT format, since this repo is not nixfmt-formatted) · *gamedev:* `unityhub` · *chatgpt:* `chatgpt codex` (codex is already inside chatgpt's closure, so it adds 0 bytes) · *editors:* `vscode pycharm` (VS Code replaced VSCodium 2026-12-17: Microsoft's Unity, C# Dev Kit and Pylance extensions run only in VS Code. Plain `vscode`, not `vscode-fhs`: the FHS build's bubblewrap namespace broke ssh (`git push`) and sudo (`manage`) from its terminal; the C# extensions use the system .NET instead) · *dotnet:* `dotnet-sdk_10` |
 | `apps/media.nix` | `vlc` · *creation:* `obs-studio gimp` · *server:* `navidrome jellyfin-desktop` · *torrent:* `qbittorrent` |
 | `apps/office.nix` | `libreoffice obsidian` |
 | `apps/utilities.nix` | *monitoring:* `btop iotop hardinfo2` (+ `nvtop` when NVIDIA) · *archives:* `unzip p7zip rsync` · *fileManagers:* `yazi superfile` · *meetings:* `zoom-us` · *phone:* `scrcpy android-tools` · *usbTooling:* `ventoy-full-qt` · *automation:* `crossmacro` |
@@ -3005,11 +3011,14 @@ an unrotated, unbounded `/var/log/sudo-io/`, including the output of anything yo
 richest secret store on the box.
 
 **The second way to root, since 2026-12-24:** the polkit action
-`org.empyrean.control.helper`. It starts one script from the Nix store as root,
+`org.empyrean.control.<verb>`. It starts one script from the Nix store as root,
 with `auth_admin` (the password every time, never remembered) and only from the
 active local session. The script accepts fixed verbs: activate a system built for
-this host, go to a generation, start `nix-gc` or the scrub, clear failed markers,
-emergency clean. It takes no command and no shell. Source:
+this host, go to a generation or delete one (never the default), start `nix-gc` or the scrub, clear failed markers,
+emergency clean. It takes no command and no shell. With
+`apps.control.passwordlessCleanup` (on here) the primary user is not asked for the
+cleanup verbs: delete a generation, `nix-gc`, the scrub, clear failed markers.
+Activate, go back and emergency clean always ask. Source:
 `pkgs/empyrean-nixos-control/data/helper.py`.
 
 Also deliberately absent: `requiretty` (breaks sudo from systemd units, scripts
@@ -3412,7 +3421,7 @@ the scripts into a `pkgs/` derivation or `home.file`, the themes into `pkgs/` as
 
 | Item | Status |
 |---|---|
-| `overlays.modifications` | **no longer empty** — carries the Breeze wallpaper strip (§18.6.1) |
+| `overlays.modifications` | **no longer empty** — carries the Breeze wallpaper strip (§18.6.1) and, since 2026-12-24, a temporary `mat2` test fix |
 | `arctic.core.nix.trustedSubstituters` / `trustedPublicKeys` | empty — no third-party caches |
 | `arctic.network.firewall.allowedTCPPorts` / `UDPPorts` | empty — the only open port comes from `localsend` |
 | `arctic.plasma.shortcuts` / `hotkeys` / `panels` | empty — Plasma's own defaults and your existing panels are untouched |
@@ -4138,7 +4147,7 @@ a useful proxy for where the complexity is.
 | 883 | `hosts/arctic/default.nix` | **the manifest** |
 | 261 | `modules/nixos/security/kernel.nix` | sysctl / kernelParams / blacklists / radios |
 | 162 | `modules/nixos/disk/backup.nix` | restic + Proton Drive: options, units (added 2026-12-24; the tool is `backup.sh`) |
-| 159 | `pkgs/empyrean-nixos-control/default.nix` | packages the control center, its root helper and polkit rule |
+| 167 | `pkgs/empyrean-nixos-control/default.nix` | packages the control center, its root helper and polkit rule |
 | 155 | `modules/nixos/disk/impermanence.nix` | ephemeral root + the persist list |
 | 199 | `modules/home/terminal/kitty.nix` | Tokyo Night kitty config |
 | 140 | `modules/nixos/network/dns.nix` | resolved, DoT, DNSSEC, provider table |

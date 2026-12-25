@@ -39,6 +39,18 @@ def host_file():
     return flake_dir() / "hosts" / host_name() / "default.nix"
 
 
+def build():
+    """The store path this code runs from; empty when run from source."""
+    root = next((p for p in Path(__file__).resolve().parents if p.parent == Path("/nix/store")), None)
+    return str(root or "")
+
+
+def installed_build():
+    """The store path of the app the system has now. Differs from build() after an update."""
+    program = Path("/etc/profiles/per-user") / HOME.name / "bin/empyrean-control"
+    return str(program.resolve().parents[1]) if program.exists() else ""
+
+
 def helper():
     """The root helper. Baked in by the Nix package; absent when run from source."""
     return os.environ.get("EMPYREAN_CONTROL_HELPER", "")

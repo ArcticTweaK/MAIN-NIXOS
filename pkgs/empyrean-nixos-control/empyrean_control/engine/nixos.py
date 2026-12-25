@@ -2,6 +2,7 @@
 
 import json
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -141,7 +142,7 @@ def compare(old, new):
 OPTIONS = r"""
 top: let
   simple = v: if builtins.isBool v || builtins.isInt v || builtins.isFloat v || v == null then v
-    else if builtins.isString v then (if builtins.stringLength v > 200 then builtins.substring 0 200 v + "..." else v)
+    else if builtins.isString v then (if builtins.stringLength v > 2000 then builtins.substring 0 2000 v + "..." else v)
     else if builtins.isList v then (if builtins.all (x: builtins.isString x || builtins.isInt x) v then v else "list of ${toString (builtins.length v)}")
     else if builtins.isFunction v then "computed"
     else if !(builtins.isAttrs v) then toString v
@@ -149,170 +150,139 @@ top: let
     else "set of ${toString (builtins.length (builtins.attrNames v))}";
   safe = v: let r = builtins.tryEval (let s = simple v; in builtins.deepSeq s s); in if r.success then r.value else null;
   hidden = name: builtins.match ".*([Pp]assword|[Tt]oken|[Hh]ash|[Kk]eyFile)[^.]*" name != null && builtins.match ".*managePasswords" name == null;
-  walk = path: node:
+  text = d: if builtins.isString d then d else d.text or "";
+  choices = t: if (t.name or "") == "enum" then t.functor.payload.values or [ ] else [ ];
+  walk = base: value: path: node:
     if (node._type or "") == "option" then
-      (if !(node.visible or true == true) || (node.internal or false) then [ ] else [ {
+      (if !(node.visible or true == true) || (node.internal or false) then [ ] else [ (let
         name = builtins.concatStringsSep "." path;
+        inner = node.type.nestedTypes.elemType or { };
+      in {
+        inherit name base;
         type = node.type.name or "";
-        about = if builtins.isString (node.description or "") then node.description or "" else node.description.text or "";
-        value = if hidden (builtins.concatStringsSep "." path) then null else safe node.value;
-        secret = hidden (builtins.concatStringsSep "." path);
+        inner = inner.name or "";
+        what = node.type.description or "";
+        about = text (node.description or "");
+        value = if hidden name then null else safe (value node path);
+        secret = hidden name;
         default = safe (node.default or null);
-        choices = if (node.type.name or "") == "enum" then map toString (node.type.functor.payload.values or [ ]) else [ ];
+        example = safe (let e = node.example or null; in if builtins.isAttrs e && e ? text then e.text else e);
+        choices = builtins.filter (c: builtins.isString c || builtins.isInt c) (choices node.type ++ choices inner);
         files = map toString (node.files or [ ]);
         declared = map toString (node.declarations or [ ]);
-      } ])
-    else if builtins.isAttrs node then builtins.concatMap (n: walk (path ++ [ n ]) node.${n}) (builtins.attrNames node)
+      }) ])
+    else if builtins.isAttrs node then builtins.concatMap (n: walk base value (path ++ [ n ]) node.${n}) (builtins.attrNames node)
     else [ ];
-in walk [ "arctic" ] top
+  # home-manager's options live inside a submodule: names and types come from
+  # the type, values from the finished configuration.
+  people = top.config.home-manager.users or { };
+  person = user: let
+    base = [ "home-manager" "users" user ];
+    tree = top.options.home-manager.users.type.getSubOptions base;
+    dig = builtins.foldl' (set: key: set.${key}) people.${user};
+  in walk base (_: path: dig path) [ "arctic" ] (tree.arctic or { });
+in walk [ ] (node: _: node.value) [ "arctic" ] top.options.arctic
+  ++ builtins.concatMap person (builtins.attrNames people)
 """
 
+NUMBER_TYPES = {"int", "float", "number", "positiveInt", "unsignedInt", "intBetween", "numberBetween", "numberNonnegative"}
 
-def options(timeout=120):
-    """Every arctic.* system option with its live value. Takes a few seconds."""
-    flake = paths.flake_dir()
-    attribute = f"{flake}#nixosConfigurations.{paths.host_name()}.options.arctic"
-    code, out, err = run("nix", "eval", "--json", attribute, "--apply", OPTIONS, timeout=timeout)
+
+def control(row):
+    """Which control fits an option: (kind, may be unset, lowest, highest)."""
+    optional = row["type"] == "nullOr"
+    name = row["inner"] if optional else row["type"]
+    low = high = None
+    between = re.search(r"between (-?[\d.]+) and (-?[\d.]+)", row["what"])
+    if between:
+        low, high = float(between[1]), float(between[2])
+    elif re.search(r"meaning >=?\s*0", row["what"]):
+        low = 1.0 if re.search(r"meaning >0", row["what"]) else 0.0
+    if name == "bool":
+        kind = "bool"
+    elif name == "enum":
+        kind = "enum"
+    elif name in NUMBER_TYPES or re.fullmatch(r"(un)?signedInt\d+", name):
+        kind = "number" if name in ("float", "number", "numberBetween", "numberNonnegative") else "int"
+    elif name in ("str", "nonEmptyStr", "singleLineStr", "passwdEntry") or name.startswith("strMatching"):
+        kind = "string"
+    elif name in ("separatedString", "lines"):
+        kind = "text"
+    elif name == "listOf" and not optional and isinstance(row["value"], list) and row["inner"] in ("str", "enum", "nonEmptyStr"):
+        kind = "list"
+    elif name == "listOf" and not optional and isinstance(row["value"], list) and re.search(r"[iI]nt", row["inner"]):
+        kind = "numbers"
+    else:
+        kind = "code"
+    return kind, optional, low, high
+
+
+def nix_error(err):
+    """The sentence that matters from a Nix error, without the store path of a copy."""
+    lines = [re.sub(r"\x1b\[[0-9;]*m", "", x).strip() for x in err.splitlines()]
+    lines = [re.sub(r"(/nix/store/[^/\s]+-source|/tmp/empyrean-check-[^/\s]+/config)/", "", x) for x in lines if x]
+    if "Failed assertions:" in lines:
+        return " ".join(lines[lines.index("Failed assertions:") + 1 :])[:600]
+    starts = [n for n, x in enumerate(lines) if x.startswith("error:")]
+    if starts:
+        tail = [x for x in lines[starts[-1] :] if not re.match(r"warning:|…|\d*\s*\|", x)]
+        return re.sub(r"\bat (\S+?):(\d+):\d+:?", r"in \1, line \2", " ".join(tail))[:600]
+    return " ".join(lines[-3:])[:600] or "nix gave no reason"
+
+
+def read_options(flake=None, timeout=120):
+    """Every arctic.* option, the system's and your own, with its live value."""
+    attribute = f"{flake or paths.flake_dir()}#nixosConfigurations.{paths.host_name()}"
+    code, out, err = run("nix", "eval", "--json", "--no-write-lock-file", attribute, "--apply", OPTIONS, timeout=timeout)
     if code != 0:
-        raise RuntimeError((err.strip().splitlines() or ["nix eval failed"])[-1])
+        raise RuntimeError(nix_error(err))
     # Files of this repository show up under a store path that changes with every
     # edit. Shown relative, so an unrelated edit does not look like a new value.
-    strip = re.compile(r"^/nix/store/[^/]+-source/")
+    strip = re.compile(r"/nix/store/[^/\s]+-source/")
     rows = json.loads(out)
-    host = f"hosts/{paths.host_name()}"
-    literals = booleans(read_host())
     for row in rows:
         row["files"] = [strip.sub("", f) for f in row["files"]]
         row["declared"] = [strip.sub("", f) for f in row["declared"]]
-        for key in ("value", "default"):
+        for key in ("value", "default", "example"):
             if isinstance(row[key], str):
                 row[key] = strip.sub("", row[key])
         row["about"] = row["about"].strip()
-        row["here"] = any(f.startswith(host) for f in row["files"])
-        # Only a plain `true` / `false` written once in the host file can be flipped safely.
-        row["editable"] = row["type"] == "bool" and len(literals.get(row["name"], [])) == 1
+        row["kind"], row["optional"], row["low"], row["high"] = control(row)
     return rows
 
 
-def read_host():
-    try:
-        return paths.host_file().read_text()
-    except OSError:
-        return ""
+_cache = (None, None)
+_cache_lock = threading.Lock()
 
 
-TOKEN = re.compile(
-    r"""(?P<space>\s+|\#[^\n]*|/\*.*?\*/)
-      | (?P<string>"(?:[^"\\]|\\.)*")
-      | (?P<block>''(?:[^']|'(?!')|''(?:[$']|\\.))*'')
-      | (?P<word>[A-Za-z_][A-Za-z0-9_'-]*)
-      | (?P<mark>\$\{|[{}()\[\];=.]|.)""",
-    re.X | re.S,
-)
+def _stamp():
+    flake = paths.flake_dir()
+    newest = [(flake / "flake.lock").stat().st_mtime_ns, (flake / "flake.nix").stat().st_mtime_ns]
+    for folder in ("hosts", "modules", "lib", "pkgs", "overlays"):
+        stamps = [file.stat().st_mtime_ns for file in (flake / folder).rglob("*.nix")]
+        newest += [len(stamps), max(stamps, default=0)]
+    return newest
 
 
-def booleans(source):
-    """{option path: [(start, end, value)]} for every literal `path = true;` in a Nix file.
-
-    This is a reader for one well-behaved file, not a Nix parser. It follows
-    nested sets and ignores comments, strings, lists and anything computed. If
-    it is unsure it leaves the option out, and the app then offers no switch.
-    """
-    found = {}
-    scopes = [[]]  # path of each open brace; None marks one we do not follow
-    path, pending, value, depth = [], [], None, 0
-    after_equals = False
-    for match in TOKEN.finditer(source):
-        kind, token = match.lastgroup, match[0]
-        if kind == "space":
-            continue
-        if token in ("(", "[", "${"):
-            depth += 1
-            value = None
-            continue
-        if token in (")", "]") or (token == "}" and depth):
-            depth = max(0, depth - 1)
-            continue
-        if depth:
-            continue
-        if token == "{":
-            base = scopes[-1]
-            if after_equals and pending and base is not None and value is None:
-                scopes.append(base + pending)
-            elif not after_equals and not path and len(scopes) == 1:
-                scopes.append([])  # the module's own body (or its argument list)
-            else:
-                scopes.append(None)
-            path, pending, value, after_equals = [], [], None, False
-        elif token == "}":
-            if len(scopes) > 1:
-                scopes.pop()
-            path, pending, value, after_equals = [], [], "closed", True
-        elif token == ":":
-            # End of a function's argument list; what follows is its body.
-            if len(scopes) == 1:
-                path, pending, value, after_equals = [], [], None, False
-            else:
-                value = "computed"
-        elif token == "=" and not after_equals:
-            pending, path, value, after_equals = path, [], None, True
-        elif token == ";":
-            if after_equals and isinstance(value, tuple) and scopes[-1] is not None and pending:
-                found.setdefault(".".join(scopes[-1] + pending), []).append(value)
-            path, pending, value, after_equals = [], [], None, False
-        elif after_equals:
-            if value is None and token in ("true", "false"):
-                value = (match.start(), match.end(), token == "true")
-            else:
-                value = "computed"
-        elif kind == "word":
-            path.append(token)
-        elif kind == "string":
-            path.append(token[1:-1])
-        elif token != ".":
-            path = []
-    return found
+def options():
+    """read_options(), remembered until a Nix file changes. It takes a few seconds."""
+    global _cache
+    with _cache_lock:
+        key = _stamp()
+        if _cache[0] != key:
+            _cache = (key, read_options())
+        return _cache[1]
 
 
-def with_boolean(source, name, wanted):
-    places = booleans(source).get(name, [])
-    if len(places) != 1:
-        raise ValueError(f"{name} is not written as a plain true/false in the host file.")
-    start, end, _ = places[0]
-    return source[:start] + ("true" if wanted else "false") + source[end:]
-
-
-def set_boolean(name, wanted):
-    """Edit the host file, prove the edit did exactly what was asked, or put it back."""
-    file = paths.host_file()
-    before_text = file.read_text()
-    after_text = with_boolean(before_text, name, wanted)
-    if after_text == before_text:
-        return {"changed": False, "side_effects": []}
-    before = {o["name"]: o["value"] for o in options()}
-    _write(file, after_text)
-    try:
-        after = {o["name"]: o["value"] for o in options()}
-        if after.get(name) is not wanted:
-            raise RuntimeError(f"After the edit {name} is {after.get(name)!r}, so something else sets it too.")
-        run_check()
-    except Exception:
-        _write(file, before_text)
-        raise
-    effects = [k for k in after if k != name and after[k] != before.get(k)]
-    return {"changed": True, "side_effects": effects}
-
-
-def run_check():
+def run_check(flake=None):
     """Assertions only fire when the whole system is evaluated. Does not build anything."""
-    attribute = f"{paths.flake_dir()}#nixosConfigurations.{paths.host_name()}.config.system.build.toplevel.drvPath"
-    code, _, err = run("nix", "eval", "--raw", attribute, timeout=300)
+    attribute = f"{flake or paths.flake_dir()}#nixosConfigurations.{paths.host_name()}.config.system.build.toplevel.drvPath"
+    code, _, err = run("nix", "eval", "--raw", "--no-write-lock-file", attribute, timeout=300)
     if code != 0:
-        lines = [x.strip() for x in err.splitlines() if x.strip()]
-        raise RuntimeError("The config no longer evaluates: " + " ".join(lines[-3:])[:400])
+        raise RuntimeError("The config would no longer work, so nothing was saved. " + nix_error(err))
 
 
-def _write(file, content):
+def write(file, content):
     temporary = file.with_name(file.name + ".empyrean-new")
     temporary.write_text(content)
     temporary.chmod(file.stat().st_mode & 0o777)

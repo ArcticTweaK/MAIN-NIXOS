@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from .. import APP_ID, APP_NAME, paths
 from .client import Engine
 from .graph import Graph
+from .nixcolors import NixColors
 from .pages import all_pages
 
 QML = Path(__file__).parent.parent / "qml"
@@ -128,6 +129,10 @@ class Desk(QObject):
         return bool(tool) and QProcess.startDetached(tool, ["--application", ident])[0]
 
     @Slot(str, result=bool)
+    def hasIcon(self, name):
+        return not QIcon.fromTheme(name).isNull()
+
+    @Slot(str, result=bool)
     def openFolder(self, path):
         folder = Path(path)
         folder = folder if folder.is_dir() else folder.parent
@@ -136,6 +141,13 @@ class Desk(QObject):
     @Slot(result=bool)
     def startEngine(self):
         return QProcess.startDetached("systemctl", ["--user", "start", "empyrean-control-engine.service"])[0]
+
+    @Slot(bool)
+    def reopen(self, hidden):
+        """Quit, and let main() start the installed version in this one's place."""
+        app = QApplication.instance()
+        app._reopen = ["--hidden"] if hidden else []
+        app.quit()
 
     @Slot(result=bool)
     def assistant(self):
@@ -205,6 +217,7 @@ def build(app):
     """Everything except the event loop; the tests use this too."""
     QFontDatabase.addApplicationFont(str(QML / "Empyrean/lucide-subset.ttf"))
     qmlRegisterType(Graph, "EmpyreanNative", 1, 0, "Graph")
+    qmlRegisterType(NixColors, "EmpyreanNative", 1, 0, "NixColors")
     engine, prefs, desk = Engine(app), Prefs(app), Desk(app)
     qml = QQmlApplicationEngine(app)
     factory = OfflineFactory()
@@ -280,7 +293,13 @@ def main(hidden=False):
         engine.watch(False)
     else:
         show()
-    return app.exec()
+    code = app.exec()
+    again, installed = getattr(app, "_reopen", None), paths.installed_build()
+    if again is not None and installed:
+        server.close()  # or the new window would only knock on this one's door
+        program = installed + "/bin/empyrean-control"
+        os.execv(program, [program, *again])
+    return code
 
 
 __all__ = ["main", "build"]

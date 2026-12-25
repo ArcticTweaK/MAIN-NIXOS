@@ -102,6 +102,56 @@ Page {
         }
     }
 
+    Fetch { id: start; call: "startup" }
+    Panel {
+        readonly property var stages: start.value ? start.value.stages : []
+        readonly property real total: stages.reduce((sum, s) => sum + s.seconds, 0)
+        readonly property var tints: ({ firmware: "#8b93a7", loader: "#e0c26b", kernel: "#5aa2ff", initrd: "#bb9af7", userspace: "#73daca" })
+        id: boot
+        visible: total > 0
+        title: "Last start"
+        note: total.toFixed(1) + " seconds from power button to ready."
+        Row {
+            id: strip
+            Layout.fillWidth: true
+            spacing: 3
+            Repeater {
+                model: boot.stages
+                Rectangle {
+                    required property var modelData
+                    width: Math.max(4, (strip.width - (boot.stages.length - 1) * 3) * modelData.seconds / boot.total)
+                    height: 22; radius: 5
+                    color: boot.tints[modelData.id] || Theme.sky
+                }
+            }
+        }
+        Flow {
+            Layout.fillWidth: true
+            spacing: 20
+            Repeater {
+                model: boot.stages
+                Row {
+                    required property var modelData
+                    spacing: 7
+                    Rectangle { width: 10; height: 10; radius: 3; color: boot.tints[modelData.id] || Theme.sky; anchors.verticalCenter: parent.verticalCenter }
+                    Label { text: modelData.title + " " + modelData.seconds.toFixed(1) + " s"; kind: "small" }
+                }
+            }
+        }
+        Label { visible: slow.count > 0; text: "Slowest services"; font.weight: Font.DemiBold; Layout.topMargin: 6 }
+        Repeater {
+            id: slow
+            model: start.value ? start.value.slow.slice(0, 5) : []
+            RowLayout {
+                required property var modelData
+                spacing: 12
+                Layout.fillWidth: true
+                Label { text: modelData.name; Layout.fillWidth: true; elide: Text.ElideRight; wrapMode: Text.NoWrap }
+                Label { text: modelData.seconds.toFixed(1) + " s" }
+            }
+        }
+    }
+
     Panel {
         title: page.range === 0 ? "Apps right now" : "Apps in this period"
         note: page.range === 0 ? "Each app with everything it started. Processor is a share of the whole chip." : "Average share of the processor over the whole period, and average memory while running."

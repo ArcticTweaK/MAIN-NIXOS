@@ -1,7 +1,8 @@
 # Empyrean NixOS Control
 
 The desktop app that shows, changes and looks after this computer. It does what
-`manage` does, plus live stats, history, health checks, on/off settings,
+`manage` does, plus live stats, history, health checks, the Blueprint (the whole
+config as a map you can edit),
 storage, backups, security, the sandbox account and gaming.
 
 `nix-manage.sh` stays. It is the way in when there is no desktop.
@@ -44,16 +45,38 @@ Measured 2026-12-24 on this computer:
    path is a valid store path named after this host. No shell, and `python3 -I`
    ignores the caller's environment.
 3. **The password is asked every time.** The polkit rule is `auth_admin`, never
-   `auth_admin_keep`, and only for the active local session.
+   `auth_admin_keep`, and only for the active local session. The one exception is
+   `arctic.apps.control.passwordlessCleanup`: deleting generations, cleaning, the
+   disk check and clearing failed markers. Those cannot put new code on the system.
 4. **Review before apply.** "Build" runs as you and changes nothing. "Apply" uses
    exactly the build you were shown, not a new one.
-5. **A setting is one word in the host file.** The change is evaluated against the
-   whole config, and undone if that fails.
+5. **Config edits are tried on a copy first.** The files are written only when the
+   whole system evaluates with the edits, and only if nobody changed them
+   meanwhile. The last save can be undone. Secret settings (passwords, hashes,
+   tokens) are never shown in a control or changed by one.
 6. **Things that need typing open a real terminal**: backup password, Proton
    sign-in, sandbox reset. The app never sees a password.
 7. **QML has no network.** `Offline` in `ui/app.py` blocks every non-local request.
 8. **Exit code 4 from a switch means "applied, but a unit complained".** It is
    shown as a warning, not a failure (this happened on 2026-12-23).
+
+## The Blueprint
+
+`pages/config/`, `engine/nixfile.py`, `engine/blueprint.py`, `qml/Empyrean/Plan.qml`.
+
+Nothing in it is a hand-written list of settings. It reads the config itself:
+
+- `nixfile.py` parses each `.nix` file with tree-sitter and knows every value's
+  exact place, so an edit replaces those characters and nothing else. Comments
+  and layout stay.
+- `blueprint.py` sorts files into areas (`AREAS`), names them (`NAMES`), and turns
+  a list of edits into new file texts (`plan`). `save` checks and writes them.
+- Option types, defaults and descriptions come from evaluating the flake, system
+  and home-manager both.
+- `Plan.qml` holds unsaved changes, so they survive a page change.
+
+A value that is computed (`if`, `map`, `cfg.x ++ [ ]`) gets no control, only its
+code. A new module file shows up by itself; add it to `NAMES` for a nicer name.
 
 A program already running as you can do anything you can do without a password,
 with or without this app. These rules are about not adding a way to root.

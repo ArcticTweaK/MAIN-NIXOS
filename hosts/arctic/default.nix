@@ -561,6 +561,7 @@
       # Empyrean NixOS Control, added 2026-12-24. The graphical successor to
       # nix-manage.sh, which stays for when there is no desktop.
       control.enable = true;
+      control.passwordlessCleanup = true; # delete / clean without the password; Apply still asks
 
       flatpak = {
         enable = true;
@@ -608,6 +609,7 @@
         # If a flake.lock bump ever fails with "insecure", that is nixpkgs
         # flagging a new CVE: set this back to false rather than permitting it.
         ladybird = true;
+        brave = true;
       };
       dev = {
         enable = true;
@@ -877,6 +879,11 @@
         # what makes "Open Terminal Here" in Dolphin open kitty.
         kdeglobals.General.TerminalApplication = "kitty";
         kdeglobals.General.TerminalService = "kitty.desktop";
+
+        # KWallet's standard interface for other programs. It was off here
+        # (KDE's default is on), and proton-drive can store its login nowhere
+        # else, so `empyrean-backup setup` failed (2026-12-24). Read at login.
+        kwalletrc."org.freedesktop.secrets".apiEnabled = true;
       };
     };
   };

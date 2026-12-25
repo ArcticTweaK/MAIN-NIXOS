@@ -64,3 +64,26 @@ def test_no_label_shadows_its_own_text():
 def test_no_stray_files():
     assert not [p for p in (ROOT / "empyrean_control").rglob("*.orig")]
     assert os.path.exists(ROOT / "empyrean_control/data/empyrean-nixos-control.svg")
+
+
+def test_an_old_engine_is_restarted_once_and_an_old_window_says_so(monkeypatch):
+    from empyrean_control import paths
+    from empyrean_control.ui import client
+
+    calls = []
+    monkeypatch.setattr(client.QProcess, "startDetached", lambda *a: calls.append(a))
+    monkeypatch.setattr(paths, "build", lambda: "/nix/store/old")
+    monkeypatch.setattr(paths, "installed_build", lambda: "/nix/store/new")
+    link = client.Engine()
+    link._connected, link._build = True, "/nix/store/old"
+    link._jobs = {1: {"id": 1, "state": "running"}}
+    link._check_builds()
+    assert link._outdated and not calls  # never in the middle of a job
+    link._jobs = {}
+    link._check_builds()
+    link._check_builds()
+    assert calls == [("systemctl", ["--user", "restart", "empyrean-control-engine.service"])]
+    link._build = "/nix/store/new"
+    monkeypatch.setattr(paths, "build", lambda: "/nix/store/new")
+    link._check_builds()
+    assert not link._outdated and len(calls) == 1

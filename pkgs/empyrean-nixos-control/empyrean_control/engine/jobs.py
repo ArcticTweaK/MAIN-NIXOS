@@ -15,7 +15,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from .. import paths
-from . import nixos, storage
+from . import blueprint, nixos, storage
 from .shell import ENV
 
 PKEXEC = "/run/wrappers/bin/pkexec"
@@ -64,9 +64,16 @@ ACTIONS = {
         "Go back to a generation", "Switches to an older system that is still on this disk.",
         lane="system", admin=True, params=("number",), listed=False,
     ),
-    "set-option": Action(
-        "Change a setting", "Edits your host file, then proves the config still works.",
-        lane="system", params=("name", "value"), listed=False,
+    "delete-generation": Action(
+        "Delete a generation", "Removes one older system from the list and the boot menu.",
+        lane="system", admin=True, danger=True, params=("number",), listed=False,
+    ),
+    "save-config": Action(
+        "Save config changes", "Checks your changes on a copy of the config, then writes them to your files.",
+        lane="system", params=("edits",), listed=False,
+    ),
+    "undo-save": Action(
+        "Undo the last save", "Puts back the files the last save in Blueprint changed.", lane="system", find="revert config blueprint",
     ),
     "commit": Action(
         "Commit config changes", "Saves all changes in your config to git.", lane="system", params=("message",), listed=False
@@ -384,11 +391,12 @@ class Jobs:
                 return line[:300]
         return (lines[-1][:300] if lines else "") or f"It stopped with code {code}."
 
-    async def admin(self, job, *verb, ok=(0,)):
+    async def admin(self, job, *verb, also_ok=()):
+        """Run a helper verb. `also_ok` adds exit codes that are fine besides 0."""
         job.step = "Waiting for your password"
         self.publish("job", job.public())
         try:
-            code, _ = await self.run(job, PKEXEC, "--disable-internal-agent", paths.helper(), *verb, ok=(*ok, 126, 127))
+            code, _ = await self.run(job, PKEXEC, "--disable-internal-agent", paths.helper(), *verb, ok=(0, 126, 127, *also_ok))
         finally:
             job.step = ""
         if code in (126, 127):
@@ -427,7 +435,7 @@ class Jobs:
         if not candidate:
             raise Refused("There is no build waiting. Build first.")
         try:
-            code = await self.admin(job, "activate", mode, candidate["path"], ok=(4,))
+            code = await self.admin(job, "activate", mode, candidate["path"], also_ok=(4,))
         except Failed as error:
             # The boot default is set before the switch, so a switch that dies
             # halfway leaves the new system waiting for the next start.
@@ -462,12 +470,23 @@ class Jobs:
     async def do_generation(self, job, number):
         if not re.fullmatch(r"\d{1,6}", str(number)):
             raise Refused("That is not a generation number.")
-        code = await self.admin(job, "generation", str(number), ok=(4,))
+        code = await self.admin(job, "generation", str(number), also_ok=(4,))
         self._save_candidate(None)
         if code == 4:
             job.state = "warning"
             return f"Generation {number} is running, but one service complained."
         return f"Generation {number} is running and is the boot default."
+
+    async def do_delete_generation(self, job, number):
+        if not re.fullmatch(r"\d{1,6}", str(number)):
+            raise Refused("That is not a generation number.")
+        row = next((g for g in nixos.generations() if g["number"] == int(number)), None)
+        if not row:
+            raise Refused(f"Generation {number} is already gone.")
+        if row["current"] or row["default"]:
+            raise Refused("The running system and the one that starts next cannot be deleted.")
+        await self.admin(job, "delete-generation", str(int(number)))
+        return f"Generation {number} is gone. The next cleanup frees its space."
 
     async def do_update(self, job):
         flake = paths.flake_dir()
@@ -492,19 +511,25 @@ class Jobs:
         saved.unlink()
         return "flake.lock is back to how it was before the update."
 
-    async def do_set_option(self, job, name, value):
-        if not isinstance(value, bool) or not isinstance(name, str):
-            raise Refused("Only on/off settings can be changed here.")
+    async def do_save_config(self, job, edits):
+        rows = blueprint.edits_from(edits)
         job.step = "Checking the whole config"
         self.publish("job", job.public())
-        result = await asyncio.to_thread(nixos.set_boolean, name, value)
-        if not result["changed"]:
-            return "It already had that value."
+        loop = asyncio.get_running_loop()
+        result = await asyncio.to_thread(blueprint.save, rows, lambda line: loop.call_soon_threadsafe(self.say, job, line))
+        if not result["files"]:
+            return "Your files already said that."
+        for file in result["files"]:
+            self.say(job, f"saved: {file}")
         for other in result["side_effects"]:
             self.say(job, f"also changes: {other}")
         count = len(result["side_effects"])
-        extra = f" {count} other setting{'s follow' if count > 1 else ' follows'} it." if count else ""
-        return f"{name} is now {'on' if value else 'off'} in your config.{extra} Build and apply to use it."
+        extra = f" {count} other setting{'s follow' if count > 1 else ' follows'} from it." if count else ""
+        return f"Saved.{extra} Build and apply to use it."
+
+    async def do_undo_save(self, job):
+        done = await asyncio.to_thread(blueprint.undo)
+        return f"Put back {', '.join(done)}."
 
     async def do_commit(self, job, message):
         message = str(message).strip()

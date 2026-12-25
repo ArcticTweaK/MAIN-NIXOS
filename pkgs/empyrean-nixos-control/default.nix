@@ -59,7 +59,12 @@ python3Packages.buildPythonApplication {
   };
 
   build-system = [ python3Packages.setuptools ];
-  dependencies = [ python3Packages.pyside6 ];
+  dependencies = [
+    python3Packages.pyside6
+    # read and edit .nix files without touching anything else in them
+    python3Packages.tree-sitter
+    python3Packages.tree-sitter-grammars.tree-sitter-nix
+  ];
 
   nativeBuildInputs = [
     qt6.wrapQtAppsHook
@@ -101,7 +106,10 @@ python3Packages.buildPythonApplication {
     ])
   ];
 
-  nativeCheckInputs = [ python3Packages.pytestCheckHook ];
+  nativeCheckInputs = [
+    python3Packages.pytestCheckHook
+    git
+  ];
   preCheck = ''
     export HOME=$TMPDIR QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
     export QT_PLUGIN_PATH=${qt6.qtbase}/${qt6.qtbase.qtPluginPrefix}:${qt6.qtsvg}/${qt6.qtbase.qtPluginPrefix}

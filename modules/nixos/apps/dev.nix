@@ -128,7 +128,7 @@ in
     ]
     ++ lib.optionals cfg.editors [
       vscode # `code`; see the option for why not vscode-fhs
-      jetbrains.pycharm
+      pycharm
     ]
     ++ lib.optionals cfg.dotnet [
       dotnet-sdk_10

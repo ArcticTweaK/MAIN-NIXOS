@@ -17,7 +17,7 @@ import time
 from collections import deque
 
 from .. import APP_NAME, __version__, paths
-from . import health, nixos, storage
+from . import blueprint, health, nixos, storage
 from .history import History
 from .jobs import Jobs, Refused, catalogue
 from .readings import CGROUP, Sampler, read_int
@@ -38,7 +38,6 @@ class Engine:
         self.apps = []
         self.health = []
         self.health_time = 0
-        self.options_cache = (None, None)
         self.jobs = Jobs(self.history, self.publish, self.after_job)
         self.wake = asyncio.Event()
         self.check_now = asyncio.Event()
@@ -139,8 +138,6 @@ class Engine:
             writer.close()
 
     def after_job(self, job):
-        if job.action in ("set-option", "update", "undo-update"):
-            self.options_cache = (None, None)
         self.publish("changed", job.action)
         self.check_now.set()
 
@@ -196,6 +193,7 @@ class Engine:
         latest = self.recent[-1] if self.recent else None
         return {
             "version": __version__,
+            "build": paths.build(),
             "host": paths.host_name(),
             "actions": catalogue(),
             "live": latest,
@@ -276,18 +274,24 @@ class Engine:
             raise Refused("One of those generations is gone.")
         return await asyncio.to_thread(nixos.compare, by_number[older], by_number[newer])
 
-    async def call_options(self, writer):
-        def stamp():
-            newest = 0
-            for folder in ("hosts", "modules", "lib", "pkgs", "overlays"):
-                for file in (paths.flake_dir() / folder).rglob("*.nix"):
-                    newest = max(newest, file.stat().st_mtime_ns)
-            return newest, (paths.flake_dir() / "flake.lock").stat().st_mtime_ns
+    # ── the blueprint: the config as a picture ───────────────────────────────
+    async def call_blueprint(self, writer):
+        return await asyncio.to_thread(blueprint.overview)
 
-        key = await asyncio.to_thread(stamp)
-        if self.options_cache[0] != key:
-            self.options_cache = (key, await asyncio.to_thread(nixos.options))
-        return self.options_cache[1]
+    async def call_options(self, writer):
+        return await asyncio.to_thread(blueprint.options)
+
+    async def call_file(self, writer, file, edits=()):
+        return await asyncio.to_thread(blueprint.view, file, blueprint.edits_from(list(edits)))
+
+    async def call_preview(self, writer, edits):
+        return await asyncio.to_thread(blueprint.preview, blueprint.edits_from(edits))
+
+    async def call_find_packages(self, writer, words):
+        return await asyncio.to_thread(blueprint.find_packages, words)
+
+    async def call_startup(self, writer):
+        return await asyncio.to_thread(health.startup)
 
     async def call_storage(self, writer):
         return await asyncio.to_thread(storage.overview)
@@ -343,7 +347,7 @@ class Engine:
             path.unlink()
         old = os.umask(0o177)
         try:
-            server = await asyncio.start_unix_server(self.serve, path=path, limit=1 << 20)
+            server = await asyncio.start_unix_server(self.serve, path=path, limit=1 << 22)
         finally:
             os.umask(old)
         loop = asyncio.get_running_loop()

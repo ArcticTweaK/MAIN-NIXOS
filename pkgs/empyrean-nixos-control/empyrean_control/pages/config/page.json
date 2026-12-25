@@ -1,8 +1,8 @@
 {
-  "title": "Settings",
-  "icon": "sliders-horizontal",
+  "title": "Blueprint",
+  "icon": "map",
   "group": "nixos",
-  "order": 50,
-  "about": "Search and switch your arctic.* options",
-  "find": "config options arctic toggle enable disable nix"
+  "order": 35,
+  "about": "Your whole NixOS config as a picture you can change",
+  "find": "config settings options arctic toggle enable disable nix code edit packages install apps map visual"
 }

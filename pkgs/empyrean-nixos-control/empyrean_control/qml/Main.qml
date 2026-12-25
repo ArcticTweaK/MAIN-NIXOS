@@ -27,6 +27,11 @@ C.ApplicationWindow {
         Prefs.page = id
     }
 
+    // Hidden in the tray, nobody notices: just become the new version.
+    function renew() { if (Engine.outdated && !visible && !Plan.edits.length) Desk.reopen(true) }
+    onVisibleChanged: Qt.callLater(renew)
+    Connections { target: Engine; function onOutdatedChanged() { win.renew() } }
+
     Connections {
         target: App
         function onOpenPage(id) { win.go(id) }
@@ -93,7 +98,7 @@ C.ApplicationWindow {
                     Layout.bottomMargin: 8
                     implicitHeight: 36
                     onClicked: palette.open()
-                    Accessible.name: "Search pages and actions"
+                    Accessible.name: "Search pages, actions, settings and packages"
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                     background: Rectangle { radius: 9; color: Theme.bg; border.width: finder.visualFocus ? 2 : 1; border.color: finder.visualFocus ? Theme.amber : Theme.line }
                     contentItem: RowLayout {
@@ -140,7 +145,7 @@ C.ApplicationWindow {
                             Label { visible: !win.slim; text: tab.modelData.title; font.pixelSize: 14; color: tab.on ? Theme.ink : Theme.mute; font.weight: tab.on ? Font.DemiBold : Font.Normal; elide: Text.ElideRight; wrapMode: Text.NoWrap; Layout.fillWidth: true }
                             Rectangle {
                                 visible: need > 0 && !win.slim
-                                readonly property int need: Engine.health.filter(r => r.area === tab.modelData.id && (r.state === "bad" || r.state === "warn")).length
+                                readonly property int need: tab.modelData.id === "config" ? Plan.edits.length : Engine.health.filter(r => r.area === tab.modelData.id && (r.state === "bad" || r.state === "warn")).length
                                 width: 20; height: 20; radius: 10; color: Theme.amber; Layout.rightMargin: 9
                                 Label { anchors.centerIn: parent; text: parent.need; font.pixelSize: 12; font.weight: Font.Bold; color: "#241800" }
                             }
@@ -172,6 +177,18 @@ C.ApplicationWindow {
                     Icon { name: "triangle-alert"; color: Theme.red }
                     Label { text: "The background engine is not running, so nothing here is live."; Layout.fillWidth: true; elide: Text.ElideRight; wrapMode: Text.NoWrap }
                     Btn { text: "Start it"; onClicked: Desk.startEngine() }
+                }
+            }
+            Rectangle {
+                visible: Engine.outdated && Engine.connected
+                color: Theme.p2
+                Layout.fillWidth: true
+                implicitHeight: 52
+                RowLayout {
+                    anchors.fill: parent; anchors.leftMargin: 24; anchors.rightMargin: 16; spacing: 12
+                    Icon { name: "download"; color: Theme.sky }
+                    Label { text: Plan.edits.length ? "A new version of this app is installed. Save or discard your Blueprint changes, then reopen it." : "A new version of this app is installed."; Layout.fillWidth: true; elide: Text.ElideRight; wrapMode: Text.NoWrap }
+                    Btn { text: "Reopen"; enabled: !Plan.edits.length; onClicked: Desk.reopen(false) }
                 }
             }
             Loader {
@@ -313,20 +330,29 @@ C.ApplicationWindow {
         padding: 14
         C.Overlay.modal: Rectangle { color: "#a0000000" }
         background: Rectangle { color: Theme.rail; radius: 16; border.color: Theme.line }
-        onOpened: { words.text = ""; words.forceActiveFocus() }
+        onOpened: { Plan.wanted = true; words.text = ""; words.forceActiveFocus() }
         readonly property var found: {
             const terms = words.text.toLowerCase().split(/\s+/).filter(w => w)
             const pages = Prefs.pages.map(p => ({ kind: "page", id: p.id, title: p.title, about: p.about, icon: p.icon, find: p.find }))
             const acts = Engine.actions.filter(a => a.listed).map(a => ({ kind: "action", id: a.id, title: a.title, about: a.about, icon: "play", find: a.find }))
-            return pages.concat(acts).filter(r => { const hay = (r.title + " " + r.about + " " + r.find).toLowerCase(); return terms.every(t => hay.includes(t)) })
+            const fits = r => { const hay = (r.title + " " + r.about + " " + r.find).toLowerCase(); return terms.every(t => hay.includes(t)) }
+            const near = pages.concat(acts).filter(fits)
+            if (!terms.length) return near
+            // Everything in the config too, best names first.
+            const files = Object.values(Plan.modules).map(m => ({ kind: "config", title: m.title, about: m.areaTitle + ", " + m.about, icon: "map", find: m.file, where: { file: m.file } }))
+            const sets = Plan.all.filter(o => o.declared.length).map(o => ({ kind: "config", title: Plan.label(o), about: "Setting: " + Plan.show(Plan.valueOf(o)) + ". " + Plan.brief(o.about), icon: "settings", find: o.name + " " + o.about + " " + Plan.show(Plan.valueOf(o)), where: { file: o.declared[0], option: o.name } }))
+            const packs = Plan.packages.map(p => ({ kind: "config", title: p.name, about: "Package in " + (Plan.modules[p.file] ? Plan.modules[p.file].title : p.file), icon: "package", find: p.about, where: { file: p.file, key: p.key } }))
+            const score = r => { const t = r.title.toLowerCase(); return t === terms.join(" ") ? 0 : t.startsWith(terms[0]) ? 1 : t.includes(terms[0]) ? 2 : 3 }
+            const deep = files.concat(sets, packs).filter(fits).map((r, i) => [score(r), i, r]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(r => r[2])
+            return near.concat(deep.slice(0, 40))
         }
-        function choose(row) { if (!row) return; close(); row.kind === "page" ? win.go(row.id) : App.run(row.id) }
+        function choose(row) { if (!row) return; close(); row.kind === "page" ? win.go(row.id) : row.kind === "config" ? Plan.open(row.where) : App.run(row.id) }
         contentItem: ColumnLayout {
             spacing: 10
             Field {
                 id: words
                 glyph: "search"
-                placeholderText: "Go to a page or do something"
+                placeholderText: "Find a page, action, setting or package"
                 Layout.fillWidth: true
                 onTextChanged: hits.currentIndex = 0
                 Keys.onDownPressed: hits.incrementCurrentIndex()
@@ -351,7 +377,7 @@ C.ApplicationWindow {
                     background: Rectangle { radius: 9; color: hits.currentIndex === hit.index ? Theme.p2 : "transparent" }
                     contentItem: RowLayout {
                         spacing: 12
-                        Icon { name: hit.modelData.icon; color: hit.modelData.kind === "page" ? Theme.sky : Theme.amber }
+                        Icon { name: hit.modelData.icon; color: hit.modelData.kind === "page" ? Theme.sky : hit.modelData.kind === "config" ? Theme.mute : Theme.amber }
                         ColumnLayout {
                             spacing: 0
                             Layout.fillWidth: true

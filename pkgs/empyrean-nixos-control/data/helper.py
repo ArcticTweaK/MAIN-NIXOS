@@ -81,6 +81,19 @@ def main(argv):
             path = system_path(os.path.realpath(link))
             call(BIN + "nix-env", "-p", PROFILE, "--switch-generation", number)
             switch(path, "switch")
+        case ["delete-generation", number] if re.fullmatch(r"[0-9]{1,6}", number):
+            link = f"{PROFILE}-{number}-link"
+            if not os.path.islink(link):
+                fail(f"generation {number} does not exist")
+            default, target = os.path.realpath(PROFILE), os.path.realpath(link)
+            if os.readlink(PROFILE) == os.path.basename(link):
+                fail("that is the system this computer starts with")
+            if target == os.path.realpath("/run/current-system") != default:
+                fail("that is the system you are running")
+            default = system_path(default)
+            call(BIN + "nix-env", "-p", PROFILE, "--delete-generations", number)
+            # It must leave the boot menu too. The default stays what it was.
+            call(default + "/bin/switch-to-configuration", "boot")
         case ["service", name] if name in SERVICES:
             call(BIN + "systemctl", "start", name)
         case ["reset-failed"]:

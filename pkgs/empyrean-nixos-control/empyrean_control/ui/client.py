@@ -2,7 +2,7 @@
 
 import json
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, QProcess, QTimer, Signal, Slot
 from PySide6.QtNetwork import QLocalSocket
 
 from .. import paths
@@ -16,6 +16,7 @@ class Engine(QObject):
     candidateChanged = Signal()
     jobsChanged = Signal()
     infoChanged = Signal()
+    outdatedChanged = Signal()
     reply = Signal(int, "QVariant", str)
     logLine = Signal(int, str)
     jobUpdated = Signal("QVariant")
@@ -29,6 +30,7 @@ class Engine(QObject):
         self._candidate = None
         self._jobs = {}
         self._info = {"actions": [], "host": paths.host_name(), "version": "", "admin": False}
+        self._build, self._outdated, self._renewed = "", False, set()
         self._next = 1
         self._hello = 0
         self._watching = True
@@ -90,6 +92,8 @@ class Engine(QObject):
             self._jobs[data["id"]] = data
             self.jobsChanged.emit()
             self.jobUpdated.emit(data)
+            if data["state"] != "running":
+                QTimer.singleShot(3000, self._check_builds)  # it may have installed a new version
         elif event == "log":
             self.logLine.emit(data["id"], data["line"])
         elif event == "changed":
@@ -101,12 +105,28 @@ class Engine(QObject):
         self._health, self._health_time = data["health"]["rows"], data["health"]["when"]
         self._candidate = data["candidate"]
         self._jobs = {j["id"]: j for j in data["jobs"]}
+        self._build = data.get("build", "")
         self._connected = True
         for signal in (
             self.infoChanged, self.liveChanged, self.appsChanged, self.healthChanged,
             self.candidateChanged, self.jobsChanged, self.connectedChanged,
         ):  # fmt: skip
             signal.emit()
+        self._check_builds()
+
+    def _check_builds(self):
+        """An apply installs a new app but leaves the old engine and window running."""
+        mine, installed = paths.build(), paths.installed_build()
+        if not mine or not installed:
+            return
+        if self._outdated != (mine != installed):
+            self._outdated = not self._outdated
+            self.outdatedChanged.emit()
+        busy = any(j["state"] == "running" for j in self._jobs.values())
+        # Once per version, so a restart that does not help is not repeated.
+        if self._connected and self._build != installed and not busy and installed not in self._renewed:
+            self._renewed.add(installed)
+            QProcess.startDetached("systemctl", ["--user", "restart", "empyrean-control-engine.service"])
 
     def watch(self, on):
         """Nobody is looking at a hidden window, so the engine can slow down."""
@@ -135,4 +155,5 @@ class Engine(QObject):
     actions = Property("QVariant", lambda s: s._info["actions"], notify=infoChanged)
     host = Property(str, lambda s: s._info["host"], notify=infoChanged)
     version = Property(str, lambda s: s._info["version"], notify=infoChanged)
+    outdated = Property(bool, lambda s: s._outdated, notify=outdatedChanged)
     admin = Property(bool, lambda s: s._info["admin"], notify=infoChanged)

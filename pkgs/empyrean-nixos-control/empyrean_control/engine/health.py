@@ -369,3 +369,33 @@ CHECKS = (
 def everything():
     rows = [row for check in CHECKS for row in _guard(check)]
     return sorted(rows, key=lambda r: ORDER[r["state"]])
+
+
+# ── starting up ──────────────────────────────────────────────────────────────
+STAGES = (
+    ("firmware", "Motherboard"), ("loader", "Boot menu"), ("kernel", "Kernel"),
+    ("initrd", "Unlocking the disk"), ("userspace", "Services"),
+)  # fmt: skip
+
+
+def seconds(words):
+    """systemd writes `1min 21.378s` and `717ms`."""
+    units = {"h": 3600, "min": 60, "s": 1, "ms": 0.001, "us": 0.000001}
+    return sum(float(n) * units[u] for n, u in re.findall(r"([\d.]+)(min|ms|us|h|s)\b", words))
+
+
+def startup():
+    """How long the last start took, stage by stage, and the slowest services."""
+    said = text("systemd-analyze", "time") or ""
+    first = said.splitlines()[0] if said else ""
+    stages = []
+    for name, title in STAGES:
+        found = re.search(rf"((?:[\d.]+\w+ ?)+) \({name}\)", first)
+        if found:
+            stages.append({"id": name, "title": title, "seconds": seconds(found[1])})
+    slow = []
+    for line in (text("systemd-analyze", "blame", "--no-pager") or "").splitlines():
+        took, _, unit = line.strip().rpartition(" ")
+        if unit.endswith(".service") and len(slow) < 8:
+            slow.append({"name": unit.removesuffix(".service"), "seconds": seconds(took)})
+    return {"stages": stages, "slow": slow}

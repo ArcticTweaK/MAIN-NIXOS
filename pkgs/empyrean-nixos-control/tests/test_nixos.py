@@ -5,92 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from empyrean_control import paths
 from empyrean_control.engine import nixos, storage
 from empyrean_control.engine.jobs import ACTIONS, Jobs, NixProgress
-
-HOST = '''
-{ config, lib, pkgs, ... }:
-{
-  # arctic.commented.out = true;
-  arctic = {
-    apps = {
-      browsers = { enable = true; ladybird = false; }; # enable = false;
-      list = [ { enable = true; } "a.b = true;" ];
-      text = "enable = true; }";
-      long = \'\'
-        fake = true; ${lib.optionalString true "x = false;"} }
-      \'\';
-      computed = if true then true else false;
-      forced = lib.mkForce true;
-    };
-    "quoted-name".on = true;
-    disk.health.scrub.enable = false;
-    twice.x = true;
-  };
-  arctic.twice.x = true;
-  users = lib.mkIf true { hidden = true; };
-}
-'''
-
-
-def test_reader_finds_only_plain_literals():
-    found = {k: [v[2] for v in places] for k, places in nixos.booleans(HOST).items()}
-    assert found == {
-        "arctic.apps.browsers.enable": [True],
-        "arctic.apps.browsers.ladybird": [False],
-        "arctic.quoted-name.on": [True],
-        "arctic.disk.health.scrub.enable": [False],
-        "arctic.twice.x": [True, True],
-    }
-
-
-def test_edit_changes_one_word_only():
-    after = nixos.with_boolean(HOST, "arctic.apps.browsers.ladybird", True)
-    assert after == HOST.replace("ladybird = false", "ladybird = true")
-    for name in ("arctic.twice.x", "arctic.apps.forced", "arctic.nope"):
-        with pytest.raises(ValueError):
-            nixos.with_boolean(HOST, name, False)
-
-
-@pytest.fixture
-def host_file():
-    file = paths.host_file()
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(HOST)
-    return file
-
-
-NAME = "arctic.apps.browsers.ladybird"
-
-
-def fake_options(file, override=None):
-    def read():
-        value = nixos.booleans(file.read_text())[NAME][0][2]
-        return [{"name": NAME, "value": value if override is None else override}, {"name": "arctic.other", "value": value}]
-
-    return read
-
-
-def test_set_boolean_reports_what_follows(host_file, monkeypatch):
-    monkeypatch.setattr(nixos, "options", fake_options(host_file))
-    monkeypatch.setattr(nixos, "run_check", lambda: None)
-    assert nixos.set_boolean(NAME, True) == {"changed": True, "side_effects": ["arctic.other"]}
-    assert nixos.set_boolean(NAME, True)["changed"] is False
-
-
-@pytest.mark.parametrize("breakage", ["ignored", "check"])
-def test_failed_edit_puts_the_file_back(host_file, monkeypatch, breakage):
-    def broken():
-        raise RuntimeError("assertion failed")
-
-    monkeypatch.setattr(nixos, "options", fake_options(host_file, False if breakage == "ignored" else None))
-    monkeypatch.setattr(nixos, "run_check", broken if breakage == "check" else lambda: None)
-    with pytest.raises(RuntimeError):
-        nixos.set_boolean(NAME, True)
-    assert host_file.read_text() == HOST
-    assert list(host_file.parent.iterdir()) == [host_file]
-
 
 NVD = """<<< /nix/store/a
 >>> /nix/store/b
@@ -160,6 +76,11 @@ def helper(*argv):
         ["generation", "999999"],
         ["generation", "１"],
         ["emergency-clean", "now"],
+        ["delete-generation"],
+        ["delete-generation", "999999"],
+        ["delete-generation", "+3"],
+        ["delete-generation", "old"],
+        ["delete-generation", "1", "2"],
     ],
 )
 def test_helper_refuses(argv):
@@ -226,3 +147,37 @@ def test_clear_cache_keeps_the_folder_and_refuses_the_rest(home):
     with pytest.raises(ValueError):
         storage.clear_cache("thumbnails")
     assert (home / "real/keep").exists()
+
+
+# ── deleting one generation, with a stand-in profile ─────────────────────────
+def test_helper_never_deletes_the_default_generation(tmp_path):
+    source = HELPER.read_text().replace("/nix/var/nix/profiles/system", str(tmp_path / "system"))
+    script = tmp_path / "helper.py"
+    script.write_text(source.replace("path = system_path(path)", "path = path").replace("default = system_path(default)", "pass"))
+    for number in (1, 2):
+        (tmp_path / f"sys{number}").mkdir()
+        (tmp_path / f"system-{number}-link").symlink_to(tmp_path / f"sys{number}")
+    (tmp_path / "system").symlink_to("system-2-link")
+
+    def ask(number):
+        done = subprocess.run([sys.executable, "-I", script, "--dry-run", "delete-generation", number], capture_output=True, text=True)
+        return done.returncode, done.stdout
+
+    assert ask("2") == (64, "")
+    code, said = ask("1")
+    assert code == 0 and "--delete-generations 1\n" in said and f"{tmp_path}/sys2/bin/switch-to-configuration boot" in said
+
+
+def test_every_helper_verb_has_its_own_polkit_action():
+    """pkexec takes the first action that fits: one without a verb could shadow the strict ones."""
+    import re
+    import xml.etree.ElementTree as ET
+
+    verbs = set(re.findall(r'case \["([a-z-]+)"', HELPER.read_text()))
+    actions = ET.parse(HELPER.with_name("policy.xml")).getroot().findall("action")
+    named = {a.get("id").removeprefix("org.empyrean.control."): a for a in actions}
+    assert set(named) == verbs
+    for verb, action in named.items():
+        notes = {n.get("key").rsplit(".", 1)[1]: n.text for n in action.findall("annotate")}
+        assert notes == {"path": "@helper@", "argv1": verb}
+        assert [d.text for d in action.find("defaults")] == ["no", "no", "auth_admin"]

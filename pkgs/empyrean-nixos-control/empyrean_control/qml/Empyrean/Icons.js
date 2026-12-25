@@ -53,5 +53,16 @@ var codes = {
   "eraser": 57999,
   "key-round": 58531,
   "gauge": 57791,
-  "monitor": 57629
+  "monitor": 57629,
+  "globe": 57576,
+  "palette": 57821,
+  "wrench": 57777,
+  "code": 57491,
+  "pencil": 57849,
+  "undo-2": 58017,
+  "minus": 57628,
+  "map": 57616,
+  "arrow-left": 57416,
+  "eye": 57530,
+  "save": 57677
 }
