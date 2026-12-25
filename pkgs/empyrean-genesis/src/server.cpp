@@ -182,7 +182,18 @@ void Server::receive(const QJsonObject &m)
     if (method == u"textDocument/publishDiagnostics") {
         QList<Problem> list;
         const auto file = QUrl(params[u"uri"].toString()).toLocalFile();
-        for (const auto &d : params[u"diagnostics"].toArray()) {
+        const auto all = params[u"diagnostics"].toArray();
+        // C++ without its libraries: everything after a missing one is a false alarm.
+        const auto missing = [](const QJsonValue &d) { return d[u"code"].toString() == u"pp_file_not_found"; };
+        const bool blind = std::any_of(all.begin(), all.end(), missing);
+        for (const auto &d : all) {
+            if (blind) {
+                if (missing(d) && list.isEmpty()) {
+                    const auto name = d[u"message"].toString().section(u'\'', 1, 1);
+                    list << Problem{file, range(d[u"range"]).start().line(), -1, false, u"“%1” was not found, so this file cannot be checked here."_s.arg(name)};
+                }
+                continue;
+            }
             const int severity = d[u"severity"].toInt(1);
             if (severity > 2)
                 continue; // hints and advice would drown the real problems

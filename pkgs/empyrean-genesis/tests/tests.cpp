@@ -594,6 +594,23 @@ private Q_SLOTS:
         f->document->documentSave();
         w.close();
     }
+    void aMissingLibraryIsOneNote()
+    {
+        if (!have("clangd") || qEnvironmentVariableIsSet("NIX_BUILD_TOP"))
+            QSKIP("needs the language server");
+        const auto path = put(u"blind/a.cpp"_s, "#include \"a.h\"\n#include <QLabel>\nQLabel *a = new QLabel;\nQWidget b;\n");
+        put(u"blind/a.h"_s, "#include <QMap>\nQMap<int, int> m;\n");
+        Window w;
+        w.show();
+        w.openFolder(QFileInfo(path).absolutePath());
+        auto f = w.openFile(path);
+        QTRY_VERIFY_WITH_TIMEOUT(f->server && f->server->ready(), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(f->problems->list().size() == 1 && f->problems->list()[0].text.contains(u"was not found"), 10000);
+        QTest::qWait(1500);
+        QCOMPARE(f->problems->list().size(), 1);
+        QVERIFY(!f->problems->list()[0].error);
+        w.close();
+    }
     void remembersWithoutAProperQuit()
     {
         const auto a = put(u"cut/a.txt"_s, "a");
