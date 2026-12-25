@@ -17,6 +17,7 @@ public:
         QChar staged, work; // Git's letters; '?' is a new file
     };
     explicit Git(QWidget *parent = nullptr);
+    ~Git() override;
     void setFolder(const QString &folder);
     void refresh();
     QString branch() const { return m_branch; }

@@ -128,7 +128,7 @@ python3Packages.buildPythonApplication {
   desktopItems = [
     (makeDesktopItem {
       name = "empyrean-nixos-control";
-      desktopName = "Empyrean Singularity";
+      desktopName = "Empyrean Control Center";
       genericName = "System control center";
       comment = "See, change and look after this computer";
       exec = "empyrean-control";
@@ -138,6 +138,8 @@ python3Packages.buildPythonApplication {
         "Monitor"
       ];
       keywords = [
+        "singularity"
+        "empyrean"
         "manage"
         "control"
         "rebuild"

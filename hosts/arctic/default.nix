@@ -559,11 +559,11 @@
 
     # ── Applications ────────────────────────────────────────────────────────
     apps = {
-      # Empyrean Singularity, added 2026-12-24. The graphical successor to
+      # Empyrean Control Center, added 2026-12-24. The graphical successor to
       # nix-manage.sh, which stays for when there is no desktop.
       control.enable = true;
       control.passwordlessCleanup = true; # delete / clean without the password; Apply still asks
-      genesis.enable = true; # Empyrean Genesis, the light code editor
+      genesis.enable = true; # Empyrean Code Editor, the light code editor
 
       flatpak = {
         enable = true;

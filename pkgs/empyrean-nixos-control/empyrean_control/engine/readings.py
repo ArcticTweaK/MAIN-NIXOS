@@ -252,7 +252,7 @@ GROUPS = {
     "desktop": ("Plasma desktop", "plasma"),
     "system": ("System services", "preferences-system"),
     "nix": ("Nix builds", "nix-snowflake"),
-    "self": ("Empyrean Singularity", "empyrean-nixos-control"),
+    "self": ("Empyrean Control Center", "empyrean-nixos-control"),
 }
 
 

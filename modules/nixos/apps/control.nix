@@ -1,7 +1,7 @@
 { config, lib, pkgs, ... }:
 
 # ─────────────────────────────────────────────────────────────────────────────
-#  Empyrean Singularity: this repository's own control center.
+#  Empyrean Control Center: this repository's own control center.
 #  Source: pkgs/empyrean-nixos-control (README.md there explains the design).
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -12,7 +12,7 @@ in
 {
   options.arctic.apps.control = {
     enable = lib.mkEnableOption ''
-      Empyrean Singularity, the desktop app that shows and runs this
+      Empyrean Control Center, the desktop app that shows and runs this
       computer: live stats and history, health checks, build / review / apply,
       generations, the arctic.* switches, storage and backups.
 
@@ -58,7 +58,7 @@ in
     '';
 
     systemd.user.services.empyrean-control-engine = {
-      description = "Empyrean Singularity engine";
+      description = "Empyrean Control Center engine";
       wantedBy = [ "graphical-session.target" ];
       partOf = [ "graphical-session.target" ];
       after = [ "graphical-session.target" ];

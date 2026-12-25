@@ -141,7 +141,7 @@ in
         Type = "oneshot";
         ExecStart = lib.escapeShellArgs [
           (lib.getExe pkgs.libnotify)
-          "--app-name=Empyrean Singularity"
+          "--app-name=Empyrean Control Center"
           "--urgency=critical"
           "Backup needs attention"
           "The last backup did not reach Proton Drive. Run empyrean-backup status to see why."

@@ -582,6 +582,24 @@
         "selected-text-color": "#c49a5a",
         "text-color": "#c49a5a"
       }
+    },
+    "Diff": {
+      "Removed line": {
+        "text-color": "#ff8aa1",
+        "selected-text-color": "#ff8aa1"
+      },
+      "Added line": {
+        "text-color": "#9ece6a",
+        "selected-text-color": "#9ece6a"
+      },
+      "Changed line (old)": {
+        "text-color": "#ff8aa1",
+        "selected-text-color": "#ff8aa1"
+      },
+      "Changed line (new)": {
+        "text-color": "#9ece6a",
+        "selected-text-color": "#9ece6a"
+      }
     }
   }
 }

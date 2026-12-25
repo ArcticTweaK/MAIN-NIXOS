@@ -8,7 +8,7 @@
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    KAboutData about(QStringLiteral("empyrean-genesis"), QStringLiteral("Empyrean Genesis"), QStringLiteral(GENESIS_VERSION));
+    KAboutData about(QStringLiteral("empyrean-genesis"), QStringLiteral("Empyrean Code Editor"), QStringLiteral(GENESIS_VERSION));
     about.setOrganizationDomain("empyrean.org");
     about.setDesktopFileName(QStringLiteral("empyrean-genesis"));
     KAboutData::setApplicationData(about);

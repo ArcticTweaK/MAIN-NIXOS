@@ -1,4 +1,4 @@
-"""The only part of Empyrean Singularity that runs as root.
+"""The only part of Empyrean Control Center that runs as root.
 
 polkit starts it after the normal password prompt. It accepts the fixed verbs
 below and nothing else: no shell, no free-form command, no path outside the Nix

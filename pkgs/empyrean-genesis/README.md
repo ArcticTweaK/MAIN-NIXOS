@@ -1,31 +1,47 @@
-# Empyrean Genesis
+# Empyrean Code Editor
 
 A light code editor for this computer: C++ on the engine of KDE's Kate
 (KTextEditor), with Konsole as the terminal. No web browser inside, and nothing
 is sent anywhere unless you start Claude.
 
+It is called Genesis inside this repository (package, settings, command
+`empyrean-genesis`), as it was on its first day.
+
 | Key | What it does |
 |---|---|
+| Ctrl+Shift+P / Ctrl+P | every command / go to a file |
 | F5 / Shift+F5 | run the open file / stop it |
-| F7 | check the file now (the only check C# has: it builds the project) |
-| Ctrl+P | go to a file |
-| Ctrl+Shift+F | search in all files |
-| Ctrl+Shift+E / M | file list / problems |
+| F12 or Ctrl+click / Alt+Left | where it is defined / back |
+| Shift+F12 / F2 | everywhere it is used / rename everywhere |
+| Ctrl+Shift+O / Ctrl+Shift+I | classes and methods in this file / format |
+| Ctrl+D / Ctrl+Shift+L | also select the next / every same word |
+| Ctrl+/ , Alt+Up, Alt+Down, Ctrl+Shift+K | comment, move, delete lines |
+| Ctrl+Shift+E, F, G, M / Ctrl+B | files, search, Git, problems / side bar |
 | Ctrl+` | terminal |
-| Ctrl+Shift+A | Claude, in the open folder |
-| Ctrl+Shift+K | put the selected lines in Claude's prompt; you type the question |
+| Ctrl+Shift+A / Alt+K | Claude / put the selected lines in its prompt |
+| F7 | check the file with the simple tool instead of the server |
 
 Files save when you leave the window, press F5, search or open Claude. If a file
 changed on disk while you were editing it, saving stops until you choose.
+
+Suggestions and errors come from one language server per language, the kind VS
+Code uses. It starts with the first file of its language and ends with the last.
+Java and C# servers run the project's build files, so they stay off in folders
+under `~/Downloads` or outside your home. When one is quiet, start the editor
+with `GENESIS_TRACE=1` to see what it says.
+
+Not here yet: a debugger, Unity, and syncing with Roblox Studio. VS Code has them.
 
 ## Add or change a language
 
 **Run → Change how languages run…** makes your own copy at
 `~/.config/empyrean-genesis/languages.json`. An entry there replaces the shipped
-one with the same `name`. No rebuild, only a restart of Genesis.
+one with the same `name`. No rebuild, only a restart of the editor.
 
 - `run`: a shell command for F5. `check`: a command that prints problems.
 - `live`: check while you type. Leave it off when checking runs project code.
+- `server`, `id`, `settings`: the language server, its name for the language, its
+  settings. `project`: it runs the project's build files.
 - `errors`: a pattern with the groups `file`, `line`, `text`, and maybe `col`, `level`.
 - Commands can use `$FILE`, `$DIR`, `$ROOT` (open folder), `$NAME`, `$OUT` (an empty
   folder for output), `$LIVE` (a copy with your unsaved text), `$PROJECT` (the
@@ -36,6 +52,9 @@ one with the same `name`. No rebuild, only a restart of Genesis.
 | File | Job |
 |---|---|
 | `src/languages.*` | commands, variables, reading errors |
+| `src/server.*`, `src/smart.*` | talks to language servers; suggestions and hover text |
+| `src/git.*`, `src/chooser.*` | the Git page; the box for commands and files |
+| `engine/glide.patch` | makes Kate's engine glide |
 | `src/problems.*` | wavy lines and messages in the text |
 | `src/terminal.*` | one Konsole terminal |
 | `src/window.*` | the window: files, search, run, Claude |

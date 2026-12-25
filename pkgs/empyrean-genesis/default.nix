@@ -4,12 +4,14 @@
   cmake,
   kdePackages,
   makeDesktopItem,
+  writeShellScriptBin,
   copyDesktopItems,
   bash,
   coreutils,
   basedpyright,
   clang-tools,
   csharp-ls,
+  dotnetCorePackages,
   git,
   jdt-language-server,
   luau,
@@ -39,12 +41,25 @@ let
     ruff
   ];
 
+  # The C# server runs on .NET 11, projects here use .NET 10: it gets both.
+  csharp =
+    let
+      both = dotnetCorePackages.combinePackages [
+        dotnetCorePackages.sdk_10_0
+        dotnetCorePackages.sdk_11_0
+      ];
+    in
+    writeShellScriptBin "csharp-ls" ''
+      export DOTNET_ROOT=${both}/share/dotnet PATH=${both}/bin:$PATH DOTNET_CLI_TELEMETRY_OPTOUT=1
+      exec ${lib.getExe csharp-ls} "$@"
+    '';
+
   # They know what a name means: suggestions, errors, definitions. Each starts
   # with the first file of its language and ends with the last.
   servers = [
     basedpyright
     clang-tools
-    csharp-ls
+    csharp
     jdt-language-server
     luau-lsp
     nixd
@@ -53,7 +68,7 @@ let
   ];
 in
 stdenv.mkDerivation {
-  passthru = { inherit engine servers; };
+  passthru = { inherit engine servers csharp; };
   pname = "empyrean-genesis";
   version = "0.1.0";
 
@@ -105,7 +120,7 @@ stdenv.mkDerivation {
   desktopItems = [
     (makeDesktopItem {
       name = "empyrean-genesis";
-      desktopName = "Empyrean Genesis";
+      desktopName = "Empyrean Code Editor";
       genericName = "Code editor";
       comment = "Write, run and fix code";
       exec = "empyrean-genesis %F";
@@ -119,6 +134,9 @@ stdenv.mkDerivation {
         "java"
         "python"
         "ide"
+        "idle"
+        "genesis"
+        "empyrean"
         "programming"
       ];
       mimeTypes = [

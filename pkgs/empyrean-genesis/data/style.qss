@@ -68,3 +68,6 @@ QPlainTextEdit:focus { border: 1px solid #5aa2ff; }
 QTreeView::indicator { width: 14px; height: 14px; border: 1px solid #5d658a; border-radius: 4px; background: #1c1d29; }
 QTreeView::indicator:checked { background: #0072ff; border-color: #0072ff; }
 QTreeView::indicator:indeterminate { background: #22314d; border-color: #0072ff; }
+KateCompletionWidget { background: #1c1d29; border: 1px solid #3a3f5c; }
+KateCompletionWidget QTreeView { background: #1c1d29; }
+KateCompletionWidget QTreeView::item:selected { background: #2a4478; }

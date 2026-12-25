@@ -1,4 +1,4 @@
-# Empyrean Singularity
+# Empyrean Control Center
 
 Called Empyrean NixOS Control until 2026-12-25. Package, command, service and
 data folder keep the old names, so nothing you have is lost.

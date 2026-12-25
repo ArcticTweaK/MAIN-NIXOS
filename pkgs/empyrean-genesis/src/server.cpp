@@ -9,6 +9,8 @@
 using namespace Qt::StringLiterals;
 using KTextEditor::Cursor;
 
+static const bool Trace = qEnvironmentVariableIsSet("GENESIS_TRACE"); // to see why a server is quiet
+
 Server::Server(const Language &language, const QString &folder, QObject *parent) : QObject(parent), m_language(language), m_folder(folder)
 {
     const auto name = QString::fromLatin1(QCryptographicHash::hash(folder.toUtf8(), QCryptographicHash::Sha1).toHex().left(16));
@@ -56,7 +58,8 @@ Server::Server(const Language &language, const QString &folder, QObject *parent)
                 m_triggers += t.toString();
             m_ready = true;
             tell(u"initialized"_s, {});
-            tell(u"workspace/didChangeConfiguration"_s, {{u"settings"_s, m_language.settings}});
+            if (!m_language.settings.isEmpty())
+                tell(u"workspace/didChangeConfiguration"_s, {{u"settings"_s, m_language.settings}});
             for (auto d : m_documents.keys())
                 opened(d);
             Q_EMIT changed();
@@ -148,6 +151,8 @@ void Server::write(const QJsonObject &message)
     auto m = message;
     m[u"jsonrpc"_s] = u"2.0"_s;
     const auto body = QJsonDocument(m).toJson(QJsonDocument::Compact);
+    if (Trace)
+        qInfo().noquote() << m_language.name << "<-" << body.left(700);
     m_process.write("Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
 }
 
@@ -171,6 +176,8 @@ void Server::read()
             return;
         const auto body = m_in.mid(end + 4, size);
         m_in.remove(0, end + 4 + size);
+        if (Trace)
+            qInfo().noquote() << m_language.name << "->" << body.left(700);
         receive(QJsonDocument::fromJson(body).object());
     }
 }

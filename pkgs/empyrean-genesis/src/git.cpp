@@ -75,6 +75,16 @@ Git::Git(QWidget *parent) : QWidget(parent)
     });
 }
 
+Git::~Git()
+{
+    // What still runs may finish, but has nobody to report to.
+    for (auto p : findChildren<QProcess *>()) {
+        p->disconnect(this);
+        p->setParent(nullptr);
+        connect(p, &QProcess::finished, p, &QObject::deleteLater);
+    }
+}
+
 void Git::run(const QStringList &arguments, const Done &done)
 {
     auto p = new QProcess(this);

@@ -39,7 +39,7 @@ KEEP = 60  # chats remembered here
 SHOWN = 4000  # characters of a tool's output kept for display
 ASKED = 60000  # characters of a request shown before you allow it
 
-BRIEF = """You are talking inside Empyrean Singularity, the user's own desktop app for this computer. \
+BRIEF = """You are talking inside Empyrean Control Center, the user's own desktop app for this computer. \
 Your replies show in its Claude page as Markdown. There is no terminal here: the user sees your text, \
 a line per tool call, and a card when something needs permission.
 

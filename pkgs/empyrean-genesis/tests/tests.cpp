@@ -276,7 +276,7 @@ private Q_SLOTS:
         if (!have("git"))
             QSKIP("no git");
         QString branch;
-        const auto parsed = Git::parse(QByteArray("## main...origin/main [ahead 2]\0 M a b.txt\0R  new.txt\0old.txt\0?? x\0", 62), &branch);
+        const auto parsed = Git::parse(QByteArray("## main...origin/main [ahead 2]| M a b.txt|R  new.txt|old.txt|?? x|").replace('|', '\0'), &branch);
         QCOMPARE(branch, u"main  ahead 2"_s);
         QCOMPARE(parsed.size(), 3);
         QCOMPARE(parsed[1].path, u"new.txt"_s);
@@ -325,7 +325,7 @@ private Q_SLOTS:
         QTest::newRow("java") << u"jdtls"_s << u"Main.java"_s << QByteArray("public class Main { static String helper() { return \"x\"; }\n  static void go() { String value = helper();\n\n  Nothing n; } }\n") << u"value.toUpp"_s << u"toUpperCase"_s;
         QTest::newRow("c#") << u"csharp-ls"_s << u"Main.cs"_s << QByteArray("class P { static string Helper() { return \"x\"; }\n  static void Main() { var value = Helper();\n\n  Nothing n; } }\n") << u"value.ToUpp"_s << u"ToUpper"_s;
         QTest::newRow("c++") << u"clangd"_s << u"a.cpp"_s << QByteArray("struct S { int upper; }; S helper() { return {}; }\nint main() { S value = helper();\n\n  nothing(); }\n") << u"value.upp"_s << u"upper"_s;
-        QTest::newRow("luau") << u"luau-lsp"_s << u"a.luau"_s << QByteArray("--!strict\nlocal value = { upper = 1 }; local function helper() end; helper()\n\nprint(nothing)\n") << u"value.upp"_s << u"upper"_s;
+        QTest::newRow("luau") << u"luau-lsp"_s << u"a.luau"_s << QByteArray("local function helper() end\nlocal value = { upper = 1 }; helper()\n\nlocal n: number = 'x'\n") << u"value.upp"_s << u"upper"_s;
         QTest::newRow("js") << u"typescript-language-server"_s << u"a.ts"_s << QByteArray("function helper() { return 'x' }\nconst value = helper()\n\nnothing()\n") << u"value.toUpp"_s << u"toUpperCase"_s;
     }
     void serversKnowTheCode()
@@ -353,10 +353,9 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(std::any_of(f->problems->list().begin(), f->problems->list().end(), [](const Problem &p) { return p.line == 3; }), 45000);
         qInfo("knows the project after %lld ms", t.elapsed());
         // definition of helper, used on line 1
-        f->view->setCursorPosition({1, int(f->document->line(1).lastIndexOf(u"helper")) + 2});
+        f->view->setCursorPosition({1, int(f->document->line(1).lastIndexOf(u"helper", -1, Qt::CaseInsensitive)) + 2});
         w.definition();
-        const int line = name.endsWith(u".luau") ? 1 : 0;
-        QTRY_COMPARE_WITH_TIMEOUT(f->view->cursorPosition().line(), line, 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(f->view->cursorPosition().line(), 0, 15000);
         // suggestions while typing, and Enter takes the first
         f->view->setCursorPosition({2, 0});
         w.activateWindow();
@@ -373,10 +372,10 @@ private Q_SLOTS:
         QVERIFY2(f->document->line(2).contains(expected), qPrintable(f->document->line(2)));
         // rename helper everywhere
         f->document->removeLine(2);
-        f->view->setCursorPosition({1, int(f->document->line(1).lastIndexOf(u"helper")) + 2});
+        f->view->setCursorPosition({1, int(f->document->line(1).lastIndexOf(u"helper", -1, Qt::CaseInsensitive)) + 2});
         w.rename(u"assist"_s);
         QTRY_COMPARE_WITH_TIMEOUT(f->document->text().count(u"assist"), 2, 15000);
-        QVERIFY(!f->document->text().contains(u"helper"));
+        QVERIFY(!f->document->text().contains(u"helper", Qt::CaseInsensitive));
         f->document->documentSave();
         w.close();
     }

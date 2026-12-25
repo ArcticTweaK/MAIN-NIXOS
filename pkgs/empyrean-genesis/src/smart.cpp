@@ -65,7 +65,7 @@ void Smart::completionInvoked(KTextEditor::View *view, const Range &, Invocation
 
 QString Smart::plain(QString s)
 {
-    static const QRegularExpression named(u"\\$\\{\\d+[:|]([^}|,]*)[^}]*\\}"_s), bare(u"\\$\\{?\\d+\\}?"_s);
+    static const QRegularExpression named(u"\\$\\{\\d+[:|]([^}|,]*)[^}]*\\}"_s), bare(u"\\$\\{\\d+\\}|\\$\\d+"_s);
     return s.replace(named, u"\\1"_s).remove(bare);
 }
 

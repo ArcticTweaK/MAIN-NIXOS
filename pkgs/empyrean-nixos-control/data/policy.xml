@@ -2,12 +2,12 @@
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <vendor>Empyrean Singularity</vendor>
+  <vendor>Empyrean Control Center</vendor>
   <!-- One action per verb of helper.py. pkexec takes the first action that fits, so
        none may match the helper without naming its verb. -->
   <action id="org.empyrean.control.activate">
     <description>Switch this computer to a system you built</description>
-    <message>Empyrean Singularity: switch this computer to a system you built</message>
+    <message>Empyrean Control Center: switch this computer to a system you built</message>
     <icon_name>empyrean-nixos-control</icon_name>
     <defaults>
       <allow_any>no</allow_any>
@@ -19,7 +19,7 @@
   </action>
   <action id="org.empyrean.control.generation">
     <description>Go back to an older system</description>
-    <message>Empyrean Singularity: go back to an older system</message>
+    <message>Empyrean Control Center: go back to an older system</message>
     <icon_name>empyrean-nixos-control</icon_name>
     <defaults>
       <allow_any>no</allow_any>
@@ -31,7 +31,7 @@
   </action>
   <action id="org.empyrean.control.emergency-clean">
     <description>Delete every older system</description>
-    <message>Empyrean Singularity: delete every older system</message>
+    <message>Empyrean Control Center: delete every older system</message>
     <icon_name>empyrean-nixos-control</icon_name>
     <defaults>
       <allow_any>no</allow_any>
@@ -43,7 +43,7 @@
   </action>
   <action id="org.empyrean.control.delete-generation">
     <description>Delete one older system</description>
-    <message>Empyrean Singularity: delete one older system</message>
+    <message>Empyrean Control Center: delete one older system</message>
     <icon_name>empyrean-nixos-control</icon_name>
     <defaults>
       <allow_any>no</allow_any>
@@ -55,7 +55,7 @@
   </action>
   <action id="org.empyrean.control.service">
     <description>Run the cleanup or the disk check</description>
-    <message>Empyrean Singularity: run the cleanup or the disk check</message>
+    <message>Empyrean Control Center: run the cleanup or the disk check</message>
     <icon_name>empyrean-nixos-control</icon_name>
     <defaults>
       <allow_any>no</allow_any>
@@ -67,7 +67,7 @@
   </action>
   <action id="org.empyrean.control.reset-failed">
     <description>Clear failed service markers</description>
-    <message>Empyrean Singularity: clear failed service markers</message>
+    <message>Empyrean Control Center: clear failed service markers</message>
     <icon_name>empyrean-nixos-control</icon_name>
     <defaults>
       <allow_any>no</allow_any>

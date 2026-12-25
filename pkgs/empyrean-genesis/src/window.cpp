@@ -29,6 +29,7 @@
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeDatabase>
 #include <QPushButton>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -62,7 +63,7 @@ static void drop(QProcess *&process, QObject *listener)
     }
 }
 
-static QIcon drawn(const QString &name)
+static QIcon drawn(const QString &name, const char *quiet = "#6b7394")
 {
     QFile file(u":/bar-"_s + name + u".svg"_s);
     if (!file.open(QIODevice::ReadOnly))
@@ -74,13 +75,30 @@ static QIcon drawn(const QString &name)
         p.setDevicePixelRatio(3);
         return p;
     };
-    QIcon icon(in("#6b7394"));
+    QIcon icon(in(quiet));
     icon.addPixmap(in("#dfe5fa"), QIcon::Active);
     icon.addPixmap(in("#dfe5fa"), QIcon::Normal, QIcon::On);
     icon.addPixmap(in("#dfe5fa"), QIcon::Active, QIcon::On);
     icon.addPixmap(in("#3a4060"), QIcon::Disabled);
     return icon;
 }
+
+// Icons by kind of file, from the icon theme.
+class Icons : public QAbstractFileIconProvider
+{
+public:
+    QIcon icon(IconType type) const override { return QIcon::fromTheme(type == Folder ? u"folder"_s : u"text-x-generic"_s); }
+    QIcon icon(const QFileInfo &file) const override
+    {
+        if (file.isDir())
+            return icon(Folder);
+        const auto type = m_types.mimeTypeForFile(file, QMimeDatabase::MatchExtension); // by name only: no reading
+        return QIcon::fromTheme(type.iconName(), QIcon::fromTheme(type.genericIconName(), icon(File)));
+    }
+
+private:
+    QMimeDatabase m_types;
+};
 
 // Colours the names of files that Git sees as changed, like VS Code.
 class Names : public QStyledItemDelegate
@@ -174,7 +192,7 @@ Window::Window()
     m_tabs->setIconSize({16, 16});
     m_runButton = new QToolButton;
     m_runButton->setObjectName(u"go"_s);
-    m_runButton->setIcon(drawn(u"run"_s));
+    m_runButton->setIcon(drawn(u"run"_s, "#71f79f"));
     m_runButton->setIconSize({20, 20});
     m_runButton->setToolTip(u"Run (F5)"_s);
     connect(m_runButton, &QToolButton::clicked, this, [this] { run(); });
@@ -267,7 +285,7 @@ QWidget *Window::welcome()
     box->setMaximumWidth(560);
     auto inner = new QVBoxLayout(box);
     inner->setSpacing(14);
-    auto hello = new QLabel(u"Empyrean Genesis"_s);
+    auto hello = new QLabel(u"Empyrean Code Editor"_s);
     hello->setObjectName(u"hello"_s);
     auto words = new QLabel(u"Open a folder to begin. Your files stay where they are."_s);
     words->setObjectName(u"quiet"_s);
@@ -317,6 +335,8 @@ QWidget *Window::sidebar()
     box->addWidget(m_title = new QLabel(u"No folder open"_s));
     m_title->setObjectName(u"sideTitle"_s);
     m_model = new QFileSystemModel(this);
+    static Icons icons;
+    m_model->setIconProvider(&icons);
     m_model->setReadOnly(true);
     m_model->setFilter(QDir::AllEntries | QDir::NoDotAndDotDot);
     box->addWidget(m_tree = new QTreeView);
@@ -524,8 +544,8 @@ void Window::menus()
             {u"edit_paste"_s, u"Paste"_s}, {u"edit_select_all"_s, u"Select all"_s}, {{}, {}}, {u"edit_find"_s, u"Find"_s},
             {u"edit_replace"_s, u"Replace"_s}, {u"go_goto_line"_s, u"Go to line"_s}, {{}, {}}, {u"tools_toggle_comment"_s, u"Comment or uncomment"_s},
             {u"tools_indent"_s, u"Indent"_s}, {u"tools_unindent"_s, u"Unindent"_s}, {{}, {}}, {u"edit_find_multicursor_next_occurrence"_s, u"Also select the next same word"_s},
-            {u"edit_find_multicursor_all_occurrences"_s, u"Select every same word"_s}, {u"move_line_up"_s, u"Move line up"_s},
-            {u"move_line_down"_s, u"Move line down"_s}, {u"delete_line"_s, u"Delete line"_s}, {{}, {}}, {u"file_save"_s, u"Save"_s}});
+            {u"edit_find_multicursor_all_occurrences"_s, u"Select every same word"_s}, {u"tools_scripts_moveLinesUp"_s, u"Move line up"_s},
+            {u"tools_scripts_moveLinesDown"_s, u"Move line down"_s}, {u"delete_line"_s, u"Delete line"_s}, {{}, {}}, {u"file_save"_s, u"Save"_s}});
 
     auto go = menuBar()->addMenu(u"Go"_s);
     add(go, u"Back"_s, QKeySequence(u"Alt+Left"_s), [this] { back(); });
@@ -549,7 +569,7 @@ void Window::menus()
             QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
         }
         openFile(path);
-        m_message->setText(u"Your changes count after you start Genesis again."_s);
+        m_message->setText(u"Your changes count after you start the editor again."_s);
     });
 
     auto view = menuBar()->addMenu(u"View"_s);
@@ -685,7 +705,7 @@ static void indentLike(KTextEditor::Document *d)
 void Window::look(File *file)
 {
     const QMap<QString, QVariant> looks{{u"line-numbers"_s, true}, {u"icon-bar"_s, true}, {u"folding-bar"_s, true}, {u"dynamic-word-wrap"_s, true},
-                                        {u"theme"_s, u"Empyrean Genesis"_s}, {u"font"_s, QFont(u"JetBrainsMonoNL Nerd Font"_s, m_size)}, {u"auto-brackets"_s, true},
+                                        {u"theme"_s, u"Empyrean Code Editor"_s}, {u"font"_s, QFont(u"JetBrainsMonoNL Nerd Font"_s, m_size)}, {u"auto-brackets"_s, true},
                                         {u"scrollbar-minimap"_s, false}, {u"scrollbar-preview"_s, false}};
     const auto known = file->view->configKeys();
     for (auto it = looks.cbegin(); it != looks.cend(); ++it)
@@ -870,7 +890,7 @@ void Window::refresh()
         m_buttons[i]->setChecked(open[i]);
     if (file && file->problems && file->problems->list().size())
         m_message->setText(file->problems->at(at.line()));
-    setWindowTitle(m_folder.isEmpty() ? u"Empyrean Genesis"_s : (file ? file->document->url().fileName() + u" — "_s : QString()) + QFileInfo(m_folder).fileName() + u" — Empyrean Genesis"_s);
+    setWindowTitle(m_folder.isEmpty() ? u"Empyrean Code Editor"_s : (file ? file->document->url().fileName() + u" — "_s : QString()) + QFileInfo(m_folder).fileName() + u" — Empyrean Code Editor"_s);
 }
 
 QString Window::askName(const QString &title, const QString &start)
@@ -1136,7 +1156,7 @@ void Window::showProblems()
     }
     if (!count)
         new QTreeWidgetItem(m_list, {u"No problems found in the open files."_s});
-    m_troubles->setText(count ? u"%1 errors  %2 warnings"_s.arg(errors).arg(count - errors) : u"No problems"_s);
+    m_troubles->setText(count ? (errors == 1 ? u"1 error"_s : u"%1 errors"_s.arg(errors)) + (count == errors ? QString() : count - errors == 1 ? u", 1 warning"_s : u", %1 warnings"_s.arg(count - errors)) : u"No problems"_s);
     m_below->setTabText(0, count ? u"Problems (%1)"_s.arg(count) : u"Problems"_s);
 }
 
@@ -1146,7 +1166,7 @@ void Window::run()
     const auto path = file ? file->document->url().toLocalFile() : QString();
     const auto language = Languages::find(m_languages, path);
     if (!language || language->run.isEmpty()) {
-        m_message->setText(u"Genesis does not know how to run this kind of file."_s);
+        m_message->setText(u"The editor does not know how to run this kind of file."_s);
         return;
     }
     if (file->conflict) {
@@ -1463,7 +1483,7 @@ void Window::keys(File *file)
 {
     static const QMap<QString, QString> same{
         {u"tools_toggle_comment"_s, u"Ctrl+/"_s}, {u"edit_find_multicursor_next_occurrence"_s, u"Ctrl+D"_s}, {u"edit_find_multicursor_all_occurrences"_s, u"Ctrl+Shift+L"_s},
-        {u"delete_line"_s, u"Ctrl+Shift+K"_s}, {u"duplicateLinesDown"_s, u"Shift+Alt+Down"_s}, {u"duplicateLinesUp"_s, u"Shift+Alt+Up"_s}, {u"move_line_up"_s, u"Alt+Up"_s}, {u"move_line_down"_s, u"Alt+Down"_s}, {u"edit_create_multi_cursor_up"_s, u"Ctrl+Alt+Up"_s},
+        {u"delete_line"_s, u"Ctrl+Shift+K"_s}, {u"tools_scripts_duplicateLinesDown"_s, u"Shift+Alt+Down"_s}, {u"tools_scripts_duplicateLinesUp"_s, u"Shift+Alt+Up"_s}, {u"tools_scripts_moveLinesUp"_s, u"Alt+Up"_s}, {u"tools_scripts_moveLinesDown"_s, u"Alt+Down"_s}, {u"edit_create_multi_cursor_up"_s, u"Ctrl+Alt+Up"_s},
         {u"edit_create_multi_cursor_down"_s, u"Ctrl+Alt+Down"_s}, {u"edit_replace"_s, u"Ctrl+H"_s}, {u"go_goto_line"_s, u"Ctrl+G"_s}, {u"tools_invoke_code_completion"_s, u"Ctrl+Space"_s},
         {u"tools_indent"_s, u"Ctrl+]"_s}, {u"tools_unindent"_s, u"Ctrl+["_s}, {u"newline_below"_s, u"Ctrl+Return"_s}, {u"newline_above"_s, u"Ctrl+Shift+Return"_s},
         {u"to_matching_bracket"_s, u"Ctrl+Shift+\\"_s}, {u"file_save"_s, u"Ctrl+S"_s}, {u"edit_undo"_s, u"Ctrl+Z"_s}, {u"edit_find"_s, u"Ctrl+F"_s}};
