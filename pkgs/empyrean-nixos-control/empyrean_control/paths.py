@@ -31,6 +31,16 @@ def flake_dir():
     return _env("FLAKE", HOME / "nixos-config")
 
 
+def project_dir():
+    """The EMPYREAN folder: the study pages."""
+    return _env("PROJECT", HOME / "EMPYREAN")
+
+
+def project_port():
+    """Five Server's port. The pages keep your marks in the browser per address, so it must stay the same."""
+    return int(os.environ.get("EMPYREAN_CONTROL_PORT") or 5500)
+
+
 def host_name():
     return os.environ.get("EMPYREAN_CONTROL_HOST") or os.uname().nodename
 

@@ -11,7 +11,7 @@ QtObject {
     property bool saved: false           // saved, but not built yet
     property string failure: ""          // why the last save was refused
     property var target: null            // { file, option, key } the page should open
-    readonly property var stale: ["save-config", "undo-save", "update", "undo-update", "commit"]
+    readonly property var stale: ["save-config", "undo-save", "update", "undo-update", "commit", "claude"]
     readonly property bool working: App.busy(["build", "apply", "try", "boot", "update", "undo-update", "generation", "delete-generation", "save-config", "undo-save", "commit"])
 
     property Fetch map: Fetch { call: "blueprint"; active: root.wanted; after: root.stale }

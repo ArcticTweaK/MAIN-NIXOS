@@ -138,6 +138,27 @@ class Desk(QObject):
         folder = folder if folder.is_dir() else folder.parent
         return QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
+    @Slot(str, result=bool)
+    def openLink(self, link):
+        """A web address goes to the browser, a file of yours to the editor. Anything else does nothing."""
+        url = QUrl(link)
+        if url.scheme() in ("http", "https"):
+            return QDesktopServices.openUrl(url)
+        return url.scheme() in ("", "file") and self.edit(url.path())
+
+    @Slot(str, result=bool)
+    def edit(self, path):
+        """Open a file or folder of the config or the EMPYREAN project in VS Code."""
+        path, _, line = re.sub(r":(\d+)$", r"\0\1", path).partition("\0")
+        if not path:
+            return False
+        file = (paths.flake_dir() / Path(path).expanduser()).resolve()
+        homes = [paths.flake_dir().resolve(), paths.project_dir().resolve()]
+        code = shutil.which("code")
+        if not code or not file.exists() or not any(file.is_relative_to(home) for home in homes):
+            return False
+        return QProcess.startDetached(code, ["--goto", f"{file}:{line}"] if line else [str(file)])[0]
+
     @Slot(result=bool)
     def startEngine(self):
         return QProcess.startDetached("systemctl", ["--user", "start", "empyrean-control-engine.service"])[0]

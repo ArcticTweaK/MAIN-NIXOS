@@ -23,14 +23,14 @@ Page {
         Label { visible: Prefs.plugins.length === 0; text: "None yet. They go in " + Prefs.pluginFolder; color: Theme.mute; Layout.fillWidth: true }
     }
     Panel {
-        title: "Assistant"
-        Label { Layout.fillWidth: true; text: "The assistant is not part of this app yet. Your private local AI in the EMPYREAN folder already runs on this computer and can read its health." }
-        Btn { visible: Desk.hasAssistant(); glyph: "sparkles"; text: "Open Empyrean AI"; onClicked: if (!Desk.assistant()) App.toast("It could not be started.", "bad") }
+        title: "Assistants"
+        Line { title: "Claude"; detail: "Uses the Claude Code account on this computer. What you write, and the files and facts it reads to answer, go to Anthropic."; Btn { glyph: "sparkles"; text: "Open"; onClicked: App.go("claude") } }
+        Line { visible: Desk.hasAssistant(); title: "Empyrean AI"; detail: "Your own local model. Nothing leaves this computer."; Btn { text: "Open"; onClicked: if (!Desk.assistant()) App.toast("It could not be started.", "bad") } }
     }
     Panel {
         title: "About"
         Line { title: "Empyrean NixOS Control " + (Engine.version || ""); detail: "Everything it records stays in ~/.local/share/empyrean-control. The window has no network access."; lead: Image { source: "image://theme/empyrean-nixos-control"; sourceSize.width: 40; sourceSize.height: 40 } }
         Line { title: "Admin actions"; detail: Engine.admin ? "Available. Each one asks for your password." : "Not available, because this copy runs from its source folder." }
-        Line { title: "Keys"; detail: "Ctrl K searches. Ctrl 1 to Ctrl 9 open pages. Ctrl J shows or hides output." }
+        Line { title: "Keys"; detail: "Ctrl K searches. Ctrl 1 to Ctrl 9 open pages. Ctrl L opens Claude. Ctrl J shows or hides output." }
     }
 }

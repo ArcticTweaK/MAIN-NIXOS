@@ -17,6 +17,9 @@ class Engine(QObject):
     jobsChanged = Signal()
     infoChanged = Signal()
     outdatedChanged = Signal()
+    chatChanged = Signal()
+    chatItemChanged = Signal(int)  # one message grew or a tool finished
+    chatReset = Signal()  # another chat is open now
     reply = Signal(int, "QVariant", str)
     logLine = Signal(int, str)
     jobUpdated = Signal("QVariant")
@@ -31,6 +34,7 @@ class Engine(QObject):
         self._jobs = {}
         self._info = {"actions": [], "host": paths.host_name(), "version": "", "admin": False}
         self._build, self._outdated, self._renewed = "", False, set()
+        self._chat, self._chat_items = {}, []
         self._next = 1
         self._hello = 0
         self._watching = True
@@ -96,8 +100,29 @@ class Engine(QObject):
                 QTimer.singleShot(3000, self._check_builds)  # it may have installed a new version
         elif event == "log":
             self.logLine.emit(data["id"], data["line"])
+        elif event == "chat":
+            finished = self._chat.get("busy") and not data["busy"]
+            self._chat = data
+            self.chatChanged.emit()
+            if finished:
+                QTimer.singleShot(1000, self._check_builds)
+        elif event == "chat-item":
+            n = data["n"]
+            if n < len(self._chat_items):
+                self._chat_items[n] = data
+            elif n == len(self._chat_items):
+                self._chat_items.append(data)
+            self.chatItemChanged.emit(n)
+        elif event == "chat-all":
+            self._open_chat(data)
         elif event == "changed":
             self.somethingChanged.emit(data)
+
+    def _open_chat(self, data):
+        self._chat_items = data.pop("items", [])
+        self._chat = data
+        self.chatChanged.emit()
+        self.chatReset.emit()
 
     def _welcome(self, data):
         self._info = {k: data[k] for k in ("actions", "host", "version", "admin")}
@@ -106,6 +131,7 @@ class Engine(QObject):
         self._candidate = data["candidate"]
         self._jobs = {j["id"]: j for j in data["jobs"]}
         self._build = data.get("build", "")
+        self._open_chat(data.get("chat") or {})
         self._connected = True
         for signal in (
             self.infoChanged, self.liveChanged, self.appsChanged, self.healthChanged,
@@ -122,7 +148,7 @@ class Engine(QObject):
         if self._outdated != (mine != installed):
             self._outdated = not self._outdated
             self.outdatedChanged.emit()
-        busy = any(j["state"] == "running" for j in self._jobs.values())
+        busy = self._chat.get("busy") or any(j["state"] == "running" for j in self._jobs.values())
         # Once per version, so a restart that does not help is not repeated.
         if self._connected and self._build != installed and not busy and installed not in self._renewed:
             self._renewed.add(installed)
@@ -145,6 +171,15 @@ class Engine(QObject):
             QTimer.singleShot(0, lambda: self.reply.emit(ident, None, "The engine is not running."))
         return ident
 
+    @Slot(int, result="QVariant")
+    def chatItem(self, n):
+        return self._chat_items[n] if 0 <= n < len(self._chat_items) else None
+
+    @Slot(result=int)
+    def chatCount(self):
+        return len(self._chat_items)
+
+    chat = Property("QVariant", lambda s: s._chat, notify=chatChanged)
     connected = Property(bool, lambda s: s._connected, notify=connectedChanged)
     live = Property("QVariant", lambda s: s._live, notify=liveChanged)
     apps = Property("QVariant", lambda s: s._apps, notify=appsChanged)

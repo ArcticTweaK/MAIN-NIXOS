@@ -57,6 +57,7 @@ Measured 2026-12-24 on this computer:
 6. **Things that need typing open a real terminal**: backup password, Proton
    sign-in, sandbox reset. The app never sees a password.
 7. **QML has no network.** `Offline` in `ui/app.py` blocks every non-local request.
+   The only part that goes online is Claude, through Claude Code (below).
 8. **Exit code 4 from a switch means "applied, but a unit complained".** It is
    shown as a warning, not a failure (this happened on 2026-12-23).
 
@@ -80,6 +81,32 @@ code. A new module file shows up by itself; add it to `NAMES` for a nicer name.
 
 A program already running as you can do anything you can do without a password,
 with or without this app. These rules are about not adding a way to root.
+
+## Claude
+
+`pages/claude/`, `engine/claude.py`. The engine runs the installed `claude`
+program (`-p`, JSON lines both ways) in the config folder, with the EMPYREAN
+folder added. It uses the account Claude Code is signed in to; this app holds no key.
+
+- **What it knows:** `BRIEF` in `claude.py`, plus `empyrean-control look <topic>`,
+  which reads what the engine knows and is the one command allowed without asking.
+  A new topic is a line in `LOOK` (`engine/server.py`) and a `call_*` that only reads.
+- **What it may do:** Claude Code decides what needs asking; the question becomes a
+  card. "Allow for this chat" is sent as a session rule, never written to
+  `~/.claude/settings.json`. There is no "skip all permissions" mode on purpose.
+- MCP servers are left out (`--strict-mcp-config`): they cost tokens on every message.
+- The process closes after 15 idle minutes and resumes with the next message.
+- If the messages change shape in a new Claude Code, start with `hear()`.
+
+## The EMPYREAN pages
+
+`pages/empyrean/`, `engine/site.py`. Serves `~/EMPYREAN` at `http://localhost:5500`
+and reloads open pages on save.
+
+- **Keep that exact address.** It is the one VS Code's Five Server opens, and the
+  browser stores the K/R/N marks per address (`localhost` and `127.0.0.1` differ).
+- If Five Server already has the port, the page uses it instead of starting its own.
+- Every connection's owner is looked up in `/proc/net/tcp`: other accounts get 403.
 
 ## Add a page
 
@@ -135,7 +162,7 @@ Two QML traps, each hit once:
 
 - A `Label` delegate must not declare `required property string text`. It hides
   the real property and the row draws blank. A test guards this.
-- `top` is final on Qt Quick items, and a property named `on...` reads as a signal
+- `top`, `bottom`, `left` and `right` are taken on Qt Quick items (functions too), and a property named `on...` reads as a signal
   handler.
 
 ## Add an action
@@ -163,6 +190,7 @@ Set these first, or a test engine shares the real one's socket and history:
 | `EMPYREAN_CONTROL_RUNTIME` | `$XDG_RUNTIME_DIR/empyrean-control` |
 | `EMPYREAN_CONTROL_PLUGINS` | `~/.config/empyrean-control/plugins` |
 | `EMPYREAN_CONTROL_FLAKE` / `_HOST` | the config folder / the host name |
+| `EMPYREAN_CONTROL_PROJECT` / `_PORT` | the EMPYREAN folder / its port |
 
 Admin actions are refused when running from source, because there is no helper.
 
@@ -173,6 +201,7 @@ Admin actions are refused when running from source, because there is no helper.
 | `~/.local/share/empyrean-control/history.sqlite3` | 90 days of machine history, 30 days per app |
 | `~/.local/share/empyrean-control/candidate` | keeps the waiting build from being garbage collected |
 | `~/.local/share/empyrean-control/flake.lock.before-update` | what "Undo the last update" puts back |
+| `~/.local/share/empyrean-control/chats/` | the last 60 Claude chats, as shown (Claude Code keeps its own copy in `~/.claude`) |
 | `~/.config/empyrean-control/settings.json` | window preferences |
 | `$XDG_RUNTIME_DIR/empyrean-control/engine.sock` | the socket |
 
@@ -187,8 +216,8 @@ systemctl --user restart empyrean-control-engine     # also how to load a new ve
 The engine does not restart by itself after a switch, so that an apply started
 from the app cannot kill the app halfway. The new version loads at the next login.
 
-## Later: a local AI page
+## Later: the local AI as a page
 
-Planned, not built. The model in `~/EMPYREAN/empyrean-ai` nearly fills this
-card's 8 GB, so it must load on demand and unload when idle, never while a game
-runs. It should get the same fixed actions as the window, and never the helper.
+Claude has a page. The model in `~/EMPYREAN/empyrean-ai` does not, only a button
+in Preferences. It nearly fills this card's 8 GB, so it must load on demand and
+unload when idle, never while a game runs.

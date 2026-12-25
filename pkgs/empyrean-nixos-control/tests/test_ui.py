@@ -32,7 +32,7 @@ sys.exit(1 if warnings else 0)
 def test_pages_load_clean():
     done = subprocess.run([sys.executable, "-c", SCRIPT], cwd=ROOT, capture_output=True, text=True, timeout=90)
     assert done.returncode == 0, done.stdout + done.stderr[-2000:]
-    assert done.stdout.split()[0] == "11"
+    assert done.stdout.split()[0] == "13"
 
 
 def test_plugins_are_off_until_enabled(tmp_path, monkeypatch):

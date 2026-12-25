@@ -123,6 +123,7 @@ ACTIONS = {
         "Set up backups", "Opens a terminal: creates the backup password and signs in to Proton.", find="restic proton"
     ),
     "backup-login": Action("Sign in to Proton Drive", "Opens a terminal and your browser.", find="proton login"),
+    "claude-login": Action("Sign in to Claude", "Opens a terminal and your browser.", find="claude ai login account"),
     "manage": Action("Open the manage script", "The original terminal menu.", find="terminal nix-manage"),
     "reset-sandbox": Action(
         "Reset the sandbox account", "Opens a terminal that wipes the sandbox user. It asks you to confirm there.",
@@ -617,6 +618,9 @@ class Jobs:
     async def do_backup_login(self, job):
         self._backup_tool()
         return await self._terminal(job, "proton-drive", "auth", "login")
+
+    async def do_claude_login(self, job):
+        return await self._terminal(job, "claude", "auth", "login")
 
     async def do_manage(self, job):
         return await self._terminal(job, "bash", str(paths.flake_dir() / "nix-manage.sh"))

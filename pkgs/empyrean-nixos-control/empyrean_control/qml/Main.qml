@@ -23,6 +23,7 @@ C.ApplicationWindow {
 
     function go(id) {
         if (!Prefs.pages.some(p => p.id === id)) return
+        if (page !== id && page !== "claude") App.from = pageInfo.title
         page = id
         Prefs.page = id
     }
@@ -61,6 +62,7 @@ C.ApplicationWindow {
     }
 
     Shortcut { sequences: ["Ctrl+K", "Ctrl+F"]; onActivated: palette.open() }
+    Shortcut { sequence: "Ctrl+L"; onActivated: win.go("claude") }
     Shortcut { sequence: "Ctrl+J"; onActivated: win.drawerOpen = !win.drawerOpen }
     Shortcut { sequence: "Ctrl+W"; onActivated: win.close() }
     Repeater {
@@ -145,7 +147,7 @@ C.ApplicationWindow {
                             Label { visible: !win.slim; text: tab.modelData.title; font.pixelSize: 14; color: tab.on ? Theme.ink : Theme.mute; font.weight: tab.on ? Font.DemiBold : Font.Normal; elide: Text.ElideRight; wrapMode: Text.NoWrap; Layout.fillWidth: true }
                             Rectangle {
                                 visible: need > 0 && !win.slim
-                                readonly property int need: tab.modelData.id === "config" ? Plan.edits.length : Engine.health.filter(r => r.area === tab.modelData.id && (r.state === "bad" || r.state === "warn")).length
+                                readonly property int need: tab.modelData.id === "config" ? Plan.edits.length : tab.modelData.id === "claude" ? (Engine.chat.waiting || 0) : Engine.health.filter(r => r.area === tab.modelData.id && (r.state === "bad" || r.state === "warn")).length
                                 width: 20; height: 20; radius: 10; color: Theme.amber; Layout.rightMargin: 9
                                 Label { anchors.centerIn: parent; text: parent.need; font.pixelSize: 12; font.weight: Font.Bold; color: "#241800" }
                             }

@@ -1,4 +1,4 @@
-"""empyrean-control [--hidden] | status | engine"""
+"""empyrean-control [--hidden] | status | look [topic] | engine"""
 
 import json
 import os
@@ -43,6 +43,21 @@ def status():
     return 0
 
 
+def look(topic):
+    """Read one thing the engine knows, as JSON. Never changes anything."""
+    from .engine.server import LOOK
+
+    if topic not in LOOK:
+        print("\n".join(f"{name:12} {about}" for name, about in LOOK.items()))
+        return 2 if topic else 0
+    try:
+        print(json.dumps(ask(topic), indent=1, ensure_ascii=False))
+    except OSError:
+        print("The engine is not running, or did not answer in time.")
+        return 1
+    return 0
+
+
 def main():
     arguments = sys.argv[1:]
     match arguments:
@@ -52,6 +67,8 @@ def main():
             return engine()
         case ["status"]:
             return status()
+        case ["look", *topic]:
+            return look(" ".join(topic))
         case ["--version"]:
             print(APP_NAME, __version__)
         case [] | ["--hidden"]:

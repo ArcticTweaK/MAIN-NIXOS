@@ -15,18 +15,38 @@ import signal
 import socket
 import time
 from collections import deque
+from pathlib import Path
 
 from .. import APP_NAME, __version__, paths
 from . import blueprint, health, nixos, storage
+from .claude import Chat
 from .history import History
 from .jobs import Jobs, Refused, catalogue
 from .readings import CGROUP, Sampler, read_int
 from .shell import run
+from .site import Site
 
 log = logging.getLogger("engine")
 FAST, SLOW = 2.0, 10.0  # seconds between samples: someone watching / nobody watching
 HEALTH_EVERY = 300
 RECENT = 450  # samples kept in memory for the live graph
+PAGES = Path(__file__).parent.parent / "pages"
+# What `empyrean-control look` may ask for. Reading only.
+LOOK = {
+    "now": "processor, memory, graphics, heat, the busiest apps, health and waiting builds",
+    "health": "every check",
+    "system": "generations, config repository, flake inputs, restart needed",
+    "storage": "disk, folders, caches",
+    "errors": "recent errors, crashes and scheduled jobs",
+    "ports": "what listens on the network",
+    "backup": "the Proton Drive backup",
+    "startup": "what makes the start slow",
+    "accounts": "the sandbox account",
+    "history": "the last day of load and heat",
+    "top_apps": "what used the computer in the last day",
+    "job_history": "what this app did lately",
+    "site": "the EMPYREAN pages and whether they are being served",
+}
 
 
 class Engine:
@@ -43,6 +63,13 @@ class Engine:
         self.check_now = asyncio.Event()
         self.closing = asyncio.Event()
         self.told = self._load_told()
+        self.site = Site()
+        self.chat = Chat(self.publish, self.after_chat, self.tell_away, [self._page(f) for f in sorted(PAGES.glob("*/page.json"))], LOOK)
+
+    @staticmethod
+    def _page(file):
+        page = json.loads(file.read_text())
+        return f"{page['title']} ({page['about'].rstrip('?')})"
 
     # ── loops ────────────────────────────────────────────────────────────────
     def watched(self):
@@ -87,6 +114,7 @@ class Engine:
                     rows = health.live(self.recent[-1]) + rows
                 self.health, self.health_time = rows, time.time()
                 self.publish("health", self.health_state())
+                self.chat.rest()
                 await self.notify(rows)
                 if time.time() - tidied > 86400:
                     self.history.tidy()
@@ -138,8 +166,21 @@ class Engine:
             writer.close()
 
     def after_job(self, job):
+        if job.action == "build" and job.state == "done":
+            self.chat.touched = False
+            self.chat.tell()
         self.publish("changed", job.action)
         self.check_now.set()
+
+    def after_chat(self, action):
+        self.publish("changed", action)
+
+    def tell_away(self, title, text):
+        """A desktop notification, but only when nobody has the window open."""
+        if self.clients and not self.watched():
+            asyncio.get_running_loop().run_in_executor(
+                None, run, "notify-send", "--app-name", APP_NAME, "--icon", "empyrean-nixos-control", title, text
+            )
 
     async def serve(self, reader, writer):
         peer = writer.get_extra_info("socket")
@@ -202,7 +243,53 @@ class Engine:
             "candidate": self.jobs.current_candidate(),
             "jobs": [j.public() for j in [*self.jobs.running.values(), *self.jobs.recent]],
             "admin": bool(paths.helper()),
+            "chat": self.chat.state(whole=True),
         }
+
+    def call_now(self, writer):
+        """The short version, for Claude."""
+        return {
+            "live": self.recent[-1] if self.recent else None,
+            "apps": self.apps[:12],
+            "health": [r for r in self.health if r["state"] != "ok"],
+            "waiting_build": self.jobs.current_candidate(),
+            "running_jobs": [j.public() for j in self.jobs.running.values()],
+        }
+
+    def call_health(self, writer):
+        return self.health_state()
+
+    # ── the EMPYREAN pages ───────────────────────────────────────────────────
+    async def call_site(self, writer, on=None):
+        if on is None:
+            return await asyncio.to_thread(self.site.state)
+        return await asyncio.to_thread(self.site.switch, bool(on))
+
+    # ── Claude ───────────────────────────────────────────────────────────────
+    async def call_say(self, writer, text, page=""):
+        return await self.chat.say(text, str(page)[:40])
+
+    def call_chat_stop(self, writer):
+        self.chat.stop()
+        return True
+
+    def call_chat_answer(self, writer, id, allow, lasting=False, words=""):
+        self.chat.answer(id, bool(allow), bool(lasting), str(words))
+        return True
+
+    def call_chat_set(self, writer, key, value):
+        self.chat.set(key, value)
+        return True
+
+    def call_chats(self, writer):
+        return self.chat.list()
+
+    def call_chat_open(self, writer, session=""):
+        self.chat.open(session)
+        return True
+
+    def call_chat_forget(self, writer, session):
+        return self.chat.forget(session)
 
     def call_watch(self, writer, on=True):
         self.clients[writer] = bool(on)
@@ -355,7 +442,12 @@ class Engine:
             loop.add_signal_handler(number, self.closing.set)
         loops = [asyncio.create_task(self.sample_loop()), asyncio.create_task(self.health_loop())]
         log.info("ready on %s", path)
+        if self.site.flag.exists():
+            await asyncio.to_thread(self.site.switch, True)
         await self.closing.wait()
+        self.chat.save()
+        self.chat.close()
+        await asyncio.to_thread(self.site.stop)
         for task in [*loops, *self.jobs.tasks]:
             task.cancel()
         await asyncio.gather(*loops, *self.jobs.tasks, return_exceptions=True)
