@@ -563,6 +563,7 @@
       # nix-manage.sh, which stays for when there is no desktop.
       control.enable = true;
       control.passwordlessCleanup = true; # delete / clean without the password; Apply still asks
+      genesis.enable = true; # Empyrean Genesis, the light code editor
 
       flatpak = {
         enable = true;

@@ -1,0 +1,1088 @@
+#include "window.h"
+#include "problems.h"
+#include "terminal.h"
+#include <KConfigGroup>
+#include <KSharedConfig>
+#include <KSyntaxHighlighting/Repository>
+#include <KTextEditor/Editor>
+#include <KTextEditor/Message>
+#include <QAction>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileSystemModel>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QStandardPaths>
+#include <QStatusBar>
+#include <QStyleFactory>
+#include <QTabWidget>
+#include <QTreeView>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+#include <utility>
+
+using KTextEditor::Cursor;
+using namespace Qt::StringLiterals;
+
+static KConfigGroup settings(const QString &group = u"Genesis"_s) { return KSharedConfig::openConfig()->group(group); }
+static QString ownLanguages() { return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/empyrean-genesis/languages.json"_s; }
+
+// Ends a program without waiting for it and without hearing from it again.
+static void drop(QProcess *&process, QObject *listener)
+{
+    if (auto p = std::exchange(process, nullptr)) {
+        p->disconnect(listener);
+        if (p->state() == QProcess::NotRunning)
+            return p->deleteLater();
+        p->setParent(nullptr);
+        QObject::connect(p, &QProcess::finished, p, &QObject::deleteLater);
+        p->kill();
+    }
+}
+
+void Window::dress(QApplication &app)
+{
+    app.setStyle(QStyleFactory::create(u"Fusion"_s));
+    QPalette p;
+    const auto set = [&](QPalette::ColorRole role, const char *color) { p.setColor(role, QColor(QLatin1String(color))); };
+    set(QPalette::Window, "#101013");
+    set(QPalette::Base, "#1a1b26");
+    set(QPalette::AlternateBase, "#1c1c21");
+    set(QPalette::Button, "#25252d");
+    set(QPalette::ToolTipBase, "#25252d");
+    for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText})
+        set(role, "#e6e9ef");
+    set(QPalette::Highlight, "#0060dc");
+    set(QPalette::HighlightedText, "#ffffff");
+    set(QPalette::PlaceholderText, "#8b93a1");
+    set(QPalette::Link, "#5aa2ff");
+    for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+        p.setColor(QPalette::Disabled, role, QColor(0x6c, 0x72, 0x80));
+    app.setPalette(p);
+    if (QIcon::hasThemeIcon(u"folder"_s))
+        QIcon::setThemeName(u"Papirus-Dark"_s);
+    QFile sheet(u":/style.qss"_s);
+    if (sheet.open(QIODevice::ReadOnly))
+        app.setStyleSheet(QString::fromUtf8(sheet.readAll()));
+    app.setWindowIcon(QIcon(u":/empyrean-genesis.svg"_s));
+    // Qt has read these by now. The Nix wrapper's entries are for this program only:
+    // another Qt program started from the terminal would load the wrong plugins and crash.
+    for (const char *name : {"QT_PLUGIN_PATH", "NIXPKGS_QT6_QML_IMPORT_PATH"}) {
+        auto paths = qEnvironmentVariable(name).split(u':', Qt::SkipEmptyParts);
+        paths.removeIf([](const QString &p) { return p.startsWith(u"/nix/store/"); });
+        paths.isEmpty() ? qunsetenv(name) : qputenv(name, paths.join(u':').toLocal8Bit());
+    }
+}
+
+Window::Window()
+{
+    QString trouble;
+    m_languages = Languages::load(ownLanguages(), &trouble);
+    m_size = qBound(8, settings().readEntry("size", 14), 40);
+
+    m_middle = new QStackedWidget;
+    m_middle->setObjectName(u"center"_s);
+    m_middle->addWidget(welcome());
+    m_middle->addWidget(m_tabs = new QTabWidget);
+    m_tabs->setTabsClosable(true);
+    m_tabs->setMovable(true);
+    m_tabs->setDocumentMode(true);
+    m_tabs->tabBar()->setExpanding(false);
+    m_tabs->tabBar()->setDrawBase(false);
+    m_tabs->setElideMode(Qt::ElideRight);
+    connect(m_tabs, &QTabWidget::currentChanged, this, &Window::refresh);
+    connect(m_tabs, &QTabWidget::tabCloseRequested, this, [this](int i) {
+        for (auto f : std::as_const(m_files))
+            if (f->view == m_tabs->widget(i)) {
+                closeFile(f);
+                break;
+            }
+    });
+
+    m_down = new QSplitter(Qt::Vertical);
+    m_down->addWidget(m_middle);
+    m_down->addWidget(bottom());
+    m_down->setStretchFactor(0, 1);
+    m_down->setCollapsible(0, false);
+    m_across = new QSplitter;
+    m_across->addWidget(sidebar());
+    m_across->addWidget(m_down);
+    m_across->addWidget(m_claude = new Terminal(u"Claude is not running.\nPress Ctrl+Shift+A to start it."_s));
+    m_across->setStretchFactor(1, 1);
+    m_across->setCollapsible(1, false);
+    for (auto s : {m_down, m_across}) {
+        s->setHandleWidth(4);
+        s->setChildrenCollapsible(false);
+    }
+    m_claude->setMinimumWidth(320);
+    m_claude->hide();
+    m_below->hide();
+    setCentralWidget(m_across);
+    m_across->setSizes({260, 900, 460});
+    m_down->setSizes({600, 260});
+
+    statusBar()->setSizeGripEnabled(false);
+    statusBar()->addWidget(m_message = new QLabel, 1);
+    statusBar()->addPermanentWidget(m_place = new QLabel);
+    statusBar()->addPermanentWidget(m_kind = new QLabel);
+    menus();
+    resize(1400, 900);
+    restoreGeometry(settings().readEntry("geometry", QByteArray()));
+    // As in VS Code: your work is on disk before you look at it somewhere else.
+    connect(qApp, &QApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationInactive) {
+            saveAll();
+            remember(); // logging out may not leave time for it
+        }
+    });
+    fillRecent();
+    refresh();
+    if (!trouble.isEmpty())
+        m_message->setText(u"languages.json: "_s + trouble);
+}
+
+Window::~Window()
+{
+    m_tabs->disconnect(this);
+    drop(m_naming, this);
+    drop(m_searching, this);
+    for (auto f : std::as_const(m_files)) {
+        drop(f->checking, this);
+        f->view->unregisterInlineNoteProvider(f->problems);
+        delete f->problems;
+        delete f->document;
+        delete f;
+    }
+}
+
+// ── parts of the window ─────────────────────────────────────────────────────
+QWidget *Window::welcome()
+{
+    auto page = new QWidget;
+    auto outer = new QVBoxLayout(page);
+    auto box = new QWidget;
+    box->setMaximumWidth(560);
+    auto inner = new QVBoxLayout(box);
+    inner->setSpacing(14);
+    auto hello = new QLabel(u"Empyrean Genesis"_s);
+    hello->setObjectName(u"hello"_s);
+    auto words = new QLabel(u"Open a folder to begin. Your files stay where they are."_s);
+    words->setObjectName(u"quiet"_s);
+    auto open = new QPushButton(u"Open a folder"_s);
+    open->setObjectName(u"primary"_s);
+    connect(open, &QPushButton::clicked, this, [this] {
+        const auto f = QFileDialog::getExistingDirectory(this, u"Open a folder"_s, m_folder.isEmpty() ? QDir::homePath() + u"/Documents"_s : m_folder);
+        if (!f.isEmpty())
+            openFolder(f);
+    });
+    m_recent = new QListWidget;
+    m_recent->setStyleSheet(u"background: transparent;"_s);
+    m_recent->setMaximumHeight(300);
+    connect(m_recent, &QListWidget::itemActivated, this, [this](QListWidgetItem *i) { openFolder(i->data(Qt::UserRole).toString()); });
+    connect(m_recent, &QListWidget::itemClicked, this, [this](QListWidgetItem *i) { openFolder(i->data(Qt::UserRole).toString()); });
+    inner->addWidget(hello);
+    inner->addWidget(words);
+    inner->addWidget(open, 0, Qt::AlignLeft);
+    inner->addWidget(m_recent);
+    outer->addStretch();
+    outer->addWidget(box, 0, Qt::AlignHCenter);
+    outer->addStretch();
+    return page;
+}
+
+void Window::fillRecent()
+{
+    m_recent->clear();
+    for (const auto &f : settings().readEntry("recent", QStringList())) {
+        if (!QFileInfo(f).isDir())
+            continue;
+        auto item = new QListWidgetItem(QFileInfo(f).fileName() + u"   "_s + QString(f).replace(QDir::homePath(), u"~"_s), m_recent);
+        item->setData(Qt::UserRole, f);
+    }
+}
+
+QWidget *Window::sidebar()
+{
+    m_side = new QStackedWidget;
+    m_side->setObjectName(u"side"_s);
+    m_side->setMinimumWidth(180);
+
+    auto files = new QWidget;
+    auto box = new QVBoxLayout(files);
+    box->setContentsMargins(0, 0, 0, 0);
+    box->setSpacing(0);
+    box->addWidget(m_title = new QLabel(u"No folder open"_s));
+    m_title->setObjectName(u"sideTitle"_s);
+    m_model = new QFileSystemModel(this);
+    m_model->setReadOnly(true);
+    m_model->setFilter(QDir::AllEntries | QDir::NoDotAndDotDot);
+    box->addWidget(m_tree = new QTreeView);
+    m_tree->setHeaderHidden(true);
+    m_tree->setAnimated(false);
+    m_tree->setIndentation(16);
+    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_tree->setVisible(false);
+    box->addStretch();
+    connect(m_tree, &QTreeView::customContextMenuRequested, this, &Window::treeMenu);
+    const auto open = [this](const QModelIndex &i) {
+        if (!m_model->isDir(i))
+            openFile(m_model->filePath(i));
+    };
+    connect(m_tree, &QTreeView::clicked, this, open);
+    connect(m_tree, &QTreeView::activated, this, open);
+
+    auto search = new QWidget;
+    auto rows = new QVBoxLayout(search);
+    rows->setContentsMargins(0, 0, 0, 0);
+    auto heading = new QLabel(u"Search in all files"_s);
+    heading->setObjectName(u"sideTitle"_s);
+    rows->addWidget(heading);
+    auto inset = new QVBoxLayout;
+    inset->setContentsMargins(12, 0, 12, 0);
+    inset->addWidget(m_words = new QLineEdit);
+    m_words->setPlaceholderText(u"Words to find"_s);
+    m_words->setClearButtonEnabled(true);
+    inset->addWidget(m_foundNote = new QLabel);
+    m_foundNote->setObjectName(u"quiet"_s);
+    m_foundNote->setWordWrap(true);
+    rows->addLayout(inset);
+    rows->addWidget(m_found = new QTreeWidget, 1);
+    m_found->setHeaderHidden(true);
+    m_found->setIndentation(12);
+    connect(m_words, &QLineEdit::returnPressed, this, [this] { searchFor(m_words->text()); });
+    const auto go = [this](QTreeWidgetItem *i) {
+        if (i->parent())
+            openFile(i->parent()->data(0, Qt::UserRole).toString(), i->data(0, Qt::UserRole).toInt(), i->data(0, Qt::UserRole + 1).toInt());
+    };
+    connect(m_found, &QTreeWidget::itemClicked, this, go);
+    connect(m_found, &QTreeWidget::itemActivated, this, go);
+
+    m_side->addWidget(files);
+    m_side->addWidget(search);
+    return m_side;
+}
+
+QWidget *Window::bottom()
+{
+    m_below = new QTabWidget;
+    m_below->setDocumentMode(true);
+    m_below->setMinimumHeight(120);
+    m_below->tabBar()->setDrawBase(false);
+    m_list = new QTreeWidget;
+    m_list->setHeaderHidden(true);
+    m_list->setRootIsDecorated(false);
+    m_list->setColumnCount(2);
+    m_list->header()->setStretchLastSection(false);
+    m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_list->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    const auto go = [this](QTreeWidgetItem *i) {
+        const auto file = i->data(0, Qt::UserRole).toString();
+        if (!file.isEmpty())
+            openFile(file, i->data(0, Qt::UserRole + 1).toInt(), i->data(0, Qt::UserRole + 2).toInt());
+    };
+    connect(m_list, &QTreeWidget::itemClicked, this, go);
+    connect(m_list, &QTreeWidget::itemActivated, this, go);
+    m_below->addTab(m_list, u"Problems"_s);
+    m_below->addTab(m_run = new Terminal(u"Press F5 to run the open file."_s), u"Run"_s);
+    m_below->addTab(m_shell = new Terminal(u"Press Ctrl+` to start a terminal."_s), u"Terminal"_s);
+    auto hide = new QPushButton(u"Hide"_s);
+    hide->setObjectName(u"flat"_s);
+    connect(hide, &QPushButton::clicked, m_below, &QWidget::hide);
+    m_below->setCornerWidget(hide);
+    return m_below;
+}
+
+void Window::menus()
+{
+    const auto add = [this](QMenu *menu, const QString &text, const QKeySequence &key, auto what) {
+        auto a = menu->addAction(text, this, what);
+        a->setShortcut(key);
+        return a;
+    };
+    // The editor's own commands: they belong to the view and have their own keys.
+    const auto editor = [this](QMenu *menu, const QList<QPair<QString, QString>> &rows) {
+        connect(menu, &QMenu::aboutToShow, this, [this, menu, rows] {
+            menu->clear();
+            for (const auto &[name, text] : rows) {
+                if (name.isEmpty()) {
+                    menu->addSeparator();
+                    continue;
+                }
+                auto file = current();
+                auto real = file ? file->view->action(name) : nullptr;
+                auto shown = menu->addAction(text);
+                shown->setEnabled(real && real->isEnabled());
+                if (!real)
+                    continue;
+                // Shown as text only. A second real shortcut would make the key ambiguous.
+                shown->setText(text + u'\t' + real->shortcut().toString(QKeySequence::NativeText));
+                connect(shown, &QAction::triggered, real, &QAction::trigger);
+            }
+        });
+        menu->addAction(QString()); // an empty menu does not open
+    };
+    auto file = menuBar()->addMenu(u"File"_s);
+    add(file, u"Open a folder…"_s, QKeySequence(u"Ctrl+Shift+O"_s), [this] {
+        const auto f = QFileDialog::getExistingDirectory(this, u"Open a folder"_s, m_folder.isEmpty() ? QDir::homePath() + u"/Documents"_s : m_folder);
+        if (!f.isEmpty())
+            openFolder(f);
+    });
+    add(file, u"Go to a file…"_s, QKeySequence(u"Ctrl+P"_s), [this] { quickOpen(); });
+    add(file, u"New file…"_s, QKeySequence(u"Ctrl+N"_s), [this] {
+        const auto f = current();
+        make(f ? QFileInfo(f->document->url().toLocalFile()).absolutePath() : m_folder, false);
+    });
+    file->addSeparator();
+    // Ctrl+S belongs to the editor itself.
+    file->addAction(u"Save all"_s, this, [this] { saveAll(); });
+    add(file, u"Close file"_s, QKeySequence(u"Ctrl+W"_s), [this] { if (auto f = current()) closeFile(f); });
+    file->addSeparator();
+    add(file, u"Quit"_s, QKeySequence(u"Ctrl+Q"_s), [this] { close(); });
+
+    editor(menuBar()->addMenu(u"Edit"_s),
+           {{u"edit_undo"_s, u"Undo"_s}, {u"edit_redo"_s, u"Redo"_s}, {{}, {}}, {u"edit_cut"_s, u"Cut"_s}, {u"edit_copy"_s, u"Copy"_s},
+            {u"edit_paste"_s, u"Paste"_s}, {u"edit_select_all"_s, u"Select all"_s}, {{}, {}}, {u"edit_find"_s, u"Find"_s},
+            {u"edit_replace"_s, u"Replace"_s}, {u"go_goto_line"_s, u"Go to line"_s}, {{}, {}}, {u"tools_toggle_comment"_s, u"Comment or uncomment"_s},
+            {u"tools_indent"_s, u"Indent"_s}, {u"tools_unindent"_s, u"Unindent"_s}, {{}, {}}, {u"file_save"_s, u"Save"_s}});
+
+    auto run = menuBar()->addMenu(u"Run"_s);
+    add(run, u"Run this file"_s, QKeySequence(Qt::Key_F5), [this] { this->run(); });
+    add(run, u"Stop"_s, QKeySequence(u"Shift+F5"_s), [this] { m_run->end(); });
+    add(run, u"Check for problems"_s, QKeySequence(Qt::Key_F7), [this] { if (auto f = current()) check(f, true); });
+    run->addSeparator();
+    run->addAction(u"Change how languages run…"_s, this, [this] {
+        const auto path = ownLanguages();
+        if (!QFileInfo::exists(path)) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile::copy(u":/languages.json"_s, path);
+            QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+        }
+        openFile(path);
+        m_message->setText(u"Your changes count after you start Genesis again."_s);
+    });
+
+    auto view = menuBar()->addMenu(u"View"_s);
+    add(view, u"Files"_s, QKeySequence(u"Ctrl+Shift+E"_s), [this] {
+        const bool same = m_side->isVisible() && m_side->currentIndex() == 0;
+        m_side->setCurrentIndex(0);
+        m_side->setVisible(!same);
+    });
+    add(view, u"Search in all files"_s, QKeySequence(u"Ctrl+Shift+F"_s), [this] {
+        if (auto f = current(); f && f->view->selection() && !f->view->selectionText().contains(u'\n'))
+            m_words->setText(f->view->selectionText());
+        m_side->setCurrentIndex(1);
+        m_side->show();
+        m_words->setFocus();
+        m_words->selectAll();
+    });
+    add(view, u"Problems"_s, QKeySequence(u"Ctrl+Shift+M"_s), [this] {
+        const bool same = m_below->isVisible() && m_below->currentIndex() == 0;
+        m_below->setCurrentIndex(0);
+        m_below->setVisible(!same);
+    });
+    add(view, u"Terminal"_s, QKeySequence(u"Ctrl+`"_s), [this] { shell(); });
+    view->addSeparator();
+    add(view, u"Bigger text"_s, QKeySequence(u"Ctrl+="_s), [this] { zoom(1); });
+    add(view, u"Smaller text"_s, QKeySequence(u"Ctrl+-"_s), [this] { zoom(-1); });
+
+    auto claude = menuBar()->addMenu(u"Claude"_s);
+    add(claude, u"Show or hide"_s, QKeySequence(u"Ctrl+Shift+A"_s), [this] {
+        if (m_claude->isVisible())
+            m_claude->hide();
+        else
+            showClaude(false);
+    });
+    add(claude, u"Ask about this code"_s, QKeySequence(u"Ctrl+Shift+K"_s), [this] { showClaude(true); });
+
+    m_runButton = new QPushButton(u"Run"_s);
+    m_runButton->setObjectName(u"primary"_s);
+    m_runButton->setToolTip(u"F5"_s);
+    connect(m_runButton, &QPushButton::clicked, this, [this] { this->run(); });
+    menuBar()->setCornerWidget(m_runButton);
+}
+
+// ── folders and files ───────────────────────────────────────────────────────
+void Window::openPath(const QString &path)
+{
+    if (QFileInfo(path).isDir())
+        return openFolder(path);
+    static const QRegularExpression place(u"^(.*?):(\\d+)(?::(\\d+))?$"_s);
+    const auto m = place.match(path);
+    if (!QFileInfo::exists(path) && m.hasMatch())
+        openFile(m.captured(1), m.captured(2).toInt() - 1, qMax(0, m.captured(3).toInt() - 1));
+    else
+        openFile(path);
+}
+
+void Window::openFolder(const QString &path)
+{
+    const auto folder = QDir(path).canonicalPath();
+    if (folder.isEmpty() || folder == m_folder || !closeAll())
+        return;
+    m_folder = folder;
+    m_run->end();
+    m_shell->end();
+    m_claude->end();
+    m_tree->setModel(m_model);
+    m_tree->setRootIndex(m_model->setRootPath(folder));
+    for (int i = 1; i < 4; ++i)
+        m_tree->hideColumn(i);
+    m_tree->show();
+    m_title->setText(QFileInfo(folder).fileName());
+    m_title->setToolTip(folder);
+    m_found->clear();
+    m_foundNote->clear();
+    auto store = settings();
+    auto recent = store.readEntry("recent", QStringList());
+    recent.removeAll(folder);
+    recent.prepend(folder);
+    store.writeEntry("recent", recent.mid(0, 8));
+    fillRecent();
+    listNames();
+    const auto saved = settings(u"Open files"_s);
+    for (const auto &f : saved.readEntry(folder, QStringList()))
+        if (QFileInfo(f).isFile())
+            openFile(f);
+    if (auto f = of(settings(u"Last file"_s).readEntry(folder, QString())))
+        m_tabs->setCurrentWidget(f->view);
+    remember();
+    refresh();
+}
+
+void Window::reopenLast()
+{
+    const auto recent = settings().readEntry("recent", QStringList());
+    if (!recent.isEmpty() && QFileInfo(recent.first()).isDir())
+        openFolder(recent.first());
+}
+
+File *Window::of(const QString &path) const
+{
+    for (auto f : m_files)
+        if (f->document->url().toLocalFile() == path)
+            return f;
+    return nullptr;
+}
+
+File *Window::current() const
+{
+    for (auto f : m_files)
+        if (f->view == m_tabs->currentWidget())
+            return f;
+    return nullptr;
+}
+
+static void indentLike(KTextEditor::Document *d)
+{
+    int width = 4;
+    bool tabs = false;
+    if (d->url().fileName().endsWith(u".nix") || d->url().fileName().endsWith(u".html") || d->url().fileName().endsWith(u".json"))
+        width = 2;
+    for (int i = 0; i < qMin(400, d->lines()); ++i) { // the file itself knows best
+        const auto line = d->line(i);
+        int n = 0;
+        while (n < line.size() && line[n] == u' ')
+            ++n;
+        if (line.startsWith(u'\t')) {
+            tabs = true;
+            break;
+        }
+        if (n >= 2 && n <= 8 && n < line.size() && line[n] != u'*') {
+            width = n;
+            break;
+        }
+    }
+    d->setConfigValue(u"replace-tabs"_s, !tabs);
+    d->setConfigValue(u"tab-width"_s, tabs ? 4 : width);
+    d->setConfigValue(u"indent-width"_s, tabs ? 4 : width);
+}
+
+File *Window::openFile(const QString &given, int line, int column)
+{
+    const QFileInfo info(given);
+    if (!info.isFile()) {
+        m_message->setText(u"There is no file "_s + given);
+        return nullptr;
+    }
+    const auto path = info.canonicalFilePath();
+    if (m_folder.isEmpty())
+        openFolder(info.canonicalPath());
+    auto file = of(path);
+    if (!file) {
+        QFile look(path);
+        if (!look.open(QIODevice::ReadOnly)) {
+            m_message->setText(u"You may not read "_s + info.fileName());
+            return nullptr;
+        }
+        if (info.size() > 32 * 1024 * 1024 || look.read(8000).contains('\0')) {
+            m_message->setText(info.fileName() + u" is not a text file, or very large. Open it from your file manager."_s);
+            return nullptr;
+        }
+        file = new File;
+        file->document = KTextEditor::Editor::instance()->createDocument(this);
+        file->document->setModifiedOnDiskWarning(false); // changedOnDisk() handles it
+        if (!file->document->openUrl(QUrl::fromLocalFile(path))) {
+            delete file->document;
+            delete file;
+            return nullptr;
+        }
+        indentLike(file->document);
+        file->view = file->document->createView(this);
+        file->problems = new Problems(file->document);
+        file->view->registerInlineNoteProvider(file->problems);
+        file->pause = new QTimer(file->view);
+        file->pause->setSingleShot(true);
+        file->pause->setInterval(900);
+        const QMap<QString, QVariant> looks{{u"line-numbers"_s, true}, {u"icon-bar"_s, true}, {u"folding-bar"_s, true}, {u"dynamic-word-wrap"_s, true},
+                                            {u"theme"_s, u"Empyrean Genesis"_s}, {u"font"_s, QFont(u"JetBrainsMonoNL Nerd Font"_s, m_size)}, {u"auto-brackets"_s, true},
+                                            {u"scrollbar-minimap"_s, false}, {u"scrollbar-preview"_s, false}};
+        const auto known = file->view->configKeys();
+        for (auto it = looks.cbegin(); it != looks.cend(); ++it)
+            if (known.contains(it.key()))
+                file->view->setConfigValue(it.key(), it.value());
+        file->view->setContextMenu(file->view->defaultContextMenu());
+        file->view->setStatusBarEnabled(false);
+        m_files << file;
+        m_tabs->addTab(file->view, info.fileName());
+        connect(file->pause, &QTimer::timeout, this, [this, file] { check(file); });
+        connect(file->document, &KTextEditor::Document::textChanged, this, [file] { file->pause->start(); });
+        connect(file->document, &KTextEditor::Document::modifiedChanged, this, &Window::refresh);
+        connect(file->document, &KTextEditor::Document::documentUrlChanged, this, &Window::refresh);
+        connect(file->document, &KTextEditor::Document::documentSavedOrUploaded, this, [this, file] {
+            file->conflict = false;
+            check(file);
+            listNames();
+        });
+        connect(file->document, &KTextEditor::Document::modifiedOnDisk, this,
+                [this, file](KTextEditor::Document *, bool, KTextEditor::Document::ModifiedOnDiskReason why) { changedOnDisk(file, why); });
+        connect(file->view, &KTextEditor::View::cursorPositionChanged, this, &Window::refresh);
+        check(file);
+    }
+    m_middle->setCurrentIndex(1);
+    m_tabs->setCurrentWidget(file->view);
+    if (line >= 0)
+        file->view->setCursorPosition(Cursor(line, column));
+    file->view->setFocus();
+    refresh();
+    return file;
+}
+
+void Window::changedOnDisk(File *file, KTextEditor::Document::ModifiedOnDiskReason reason)
+{
+    if (reason == KTextEditor::Document::OnDiskUnmodified)
+        return;
+    const auto name = file->document->url().fileName();
+    if (reason == KTextEditor::Document::OnDiskDeleted) {
+        file->conflict = true;
+        m_message->setText(name + u" was deleted on disk. Save to bring it back, or close it."_s);
+        return;
+    }
+    if (!file->document->isModified()) { // Claude or git changed it, and you have nothing to lose
+        file->document->documentReload();
+        return;
+    }
+    if (file->conflict)
+        return;
+    file->conflict = true;
+    auto message = new KTextEditor::Message(name.toHtmlEscaped() + u" changed on disk while you were editing it. Automatic saving is off until you choose."_s, KTextEditor::Message::Warning);
+    auto mine = new QAction(u"Keep mine"_s), theirs = new QAction(u"Use the one on disk"_s);
+    connect(mine, &QAction::triggered, this, [file] {
+        file->document->setModifiedOnDisk(KTextEditor::Document::OnDiskUnmodified);
+        file->conflict = false;
+        file->document->documentSave();
+    });
+    connect(theirs, &QAction::triggered, this, [file] {
+        file->document->setModified(false);
+        file->conflict = false;
+        file->document->documentReload();
+    });
+    message->addAction(mine);
+    message->addAction(theirs);
+    message->setView(file->view);
+    file->document->postMessage(message);
+}
+
+void Window::saveAll()
+{
+    for (auto f : std::as_const(m_files))
+        if (f->document->isModified() && !f->conflict)
+            f->document->documentSave();
+}
+
+bool Window::closeFile(File *file)
+{
+    if (!file->document->closeUrl()) // asks when there is unsaved work
+        return false;
+    m_files.removeOne(file);
+    drop(file->checking, this);
+    file->view->unregisterInlineNoteProvider(file->problems);
+    delete file->problems;
+    file->problems = nullptr;
+    file->pause->stop();
+    m_tabs->removeTab(m_tabs->indexOf(file->view));
+    file->document->disconnect(this);
+    file->document->deleteLater();
+    delete file;
+    if (m_files.isEmpty())
+        m_middle->setCurrentIndex(0);
+    showProblems();
+    refresh();
+    return true;
+}
+
+void Window::remember()
+{
+    if (m_folder.isEmpty())
+        return;
+    QStringList open;
+    for (int i = 0; i < m_tabs->count(); ++i)
+        for (auto f : std::as_const(m_files))
+            if (f->view == m_tabs->widget(i))
+                open << f->document->url().toLocalFile();
+    settings(u"Open files"_s).writeEntry(m_folder, open);
+    settings(u"Last file"_s).writeEntry(m_folder, current() ? current()->document->url().toLocalFile() : QString());
+    settings().writeEntry("geometry", saveGeometry());
+    KSharedConfig::openConfig()->syncNow();
+}
+
+bool Window::closeAll()
+{
+    remember();
+    while (!m_files.isEmpty())
+        if (!closeFile(m_files.last()))
+            return false;
+    return true;
+}
+
+void Window::closeEvent(QCloseEvent *event)
+{
+    if (!closeAll())
+        event->ignore();
+}
+
+void Window::refresh()
+{
+    auto file = current();
+    for (auto f : std::as_const(m_files))
+        m_tabs->setTabText(m_tabs->indexOf(f->view), f->document->url().fileName() + (f->document->isModified() ? u" •"_s : QString()));
+    const auto language = file ? Languages::find(m_languages, file->document->url().toLocalFile()) : nullptr;
+    m_runButton->setEnabled(language && !language->run.isEmpty());
+    m_kind->setText(language ? language->name : file ? file->document->mode() : QString());
+    const auto at = file ? file->view->cursorPosition() : Cursor();
+    m_place->setText(file ? u"Line %1, column %2"_s.arg(at.line() + 1).arg(at.column() + 1) : QString());
+    if (file && file->problems)
+        m_message->setText(file->problems->at(at.line()));
+    setWindowTitle(m_folder.isEmpty() ? u"Empyrean Genesis"_s : (file ? file->document->url().fileName() + u" — "_s : QString()) + QFileInfo(m_folder).fileName() + u" — Empyrean Genesis"_s);
+}
+
+QString Window::askName(const QString &title, const QString &start)
+{
+    const auto name = QInputDialog::getText(this, title, u"Name"_s, QLineEdit::Normal, start).trimmed();
+    if (name.isEmpty())
+        return {};
+    if (name.startsWith(u'/') || name.split(u'/').contains(u".."_s)) {
+        QMessageBox::information(this, title, u"The name has to stay inside this folder."_s);
+        return {};
+    }
+    return name;
+}
+
+void Window::make(const QString &folder, bool directory)
+{
+    if (folder.isEmpty())
+        return;
+    const auto name = askName(directory ? u"New folder"_s : u"New file"_s);
+    if (name.isEmpty())
+        return;
+    const QFileInfo path(folder + u'/' + name);
+    if (path.exists()) {
+        m_message->setText(name + u" is already there."_s);
+        return;
+    }
+    if (directory) {
+        QDir().mkpath(path.absoluteFilePath());
+        return;
+    }
+    QDir().mkpath(path.absolutePath());
+    QFile file(path.absoluteFilePath());
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        m_message->setText(u"It could not be made there."_s);
+        return;
+    }
+    static const QRegularExpression word(u"^[A-Za-z_]\\w*$"_s);
+    const auto start = path.completeBaseName();
+    if (path.suffix() == u"java" && word.match(start).hasMatch())
+        file.write(u"public class %1 {\n    public static void main(String[] args) {\n        \n    }\n}\n"_s.arg(start).toUtf8());
+    file.close();
+    listNames();
+    openFile(path.absoluteFilePath(), path.suffix() == u"java" ? 2 : 0, path.suffix() == u"java" ? 8 : 0);
+}
+
+void Window::treeMenu(const QPoint &at)
+{
+    const auto index = m_tree->indexAt(at);
+    const auto path = index.isValid() ? m_model->filePath(index) : m_folder;
+    const auto place = QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath();
+    QMenu menu;
+    menu.addAction(u"New file…"_s, this, [=, this] { make(place, false); });
+    menu.addAction(u"New folder…"_s, this, [=, this] { make(place, true); });
+    if (index.isValid()) {
+        menu.addSeparator();
+        menu.addAction(u"Rename…"_s, this, [=, this] {
+            const auto name = askName(u"Rename"_s, QFileInfo(path).fileName());
+            const auto target = QFileInfo(path).absolutePath() + u'/' + name;
+            if (name.isEmpty() || target == path)
+                return;
+            for (auto f : QList<File *>(m_files)) {
+                const auto open = f->document->url().toLocalFile();
+                if ((open == path || open.startsWith(path + u'/')) && !closeFile(f))
+                    return;
+            }
+            if (QFileInfo::exists(target) || !QFile::rename(path, target))
+                m_message->setText(u"It could not be renamed. Is there something with that name already?"_s);
+            else if (QFileInfo(target).isFile())
+                openFile(target);
+            listNames();
+        });
+        menu.addAction(u"Move to the trash"_s, this, [=, this] {
+            if (QMessageBox::question(this, u"Move to the trash"_s, u"Move “%1” to the trash?"_s.arg(QFileInfo(path).fileName())) != QMessageBox::Yes)
+                return;
+            for (auto f : QList<File *>(m_files)) {
+                const auto open = f->document->url().toLocalFile();
+                if ((open == path || open.startsWith(path + u'/')) && !closeFile(f))
+                    return;
+            }
+            if (!QFile::moveToTrash(path))
+                m_message->setText(u"It could not be moved to the trash."_s);
+            listNames();
+        });
+    }
+    menu.exec(m_tree->viewport()->mapToGlobal(at));
+}
+
+// ── finding ─────────────────────────────────────────────────────────────────
+void Window::listNames()
+{
+    if (m_folder.isEmpty() || m_folder == QDir::homePath() || (m_naming && m_naming->state() != QProcess::NotRunning))
+        return;
+    drop(m_naming, this);
+    m_naming = new QProcess(this);
+    m_naming->setWorkingDirectory(m_folder);
+    connect(m_naming, &QProcess::finished, this, [this] {
+        m_names = QString::fromUtf8(m_naming->readAllStandardOutput()).split(u'\0', Qt::SkipEmptyParts).mid(0, 50000);
+        m_names.sort();
+    });
+    m_naming->start(u"rg"_s, {u"--files"_s, u"--null"_s, u"--no-messages"_s});
+}
+
+QStringList Window::rank(const QStringList &names, const QString &typed, int most)
+{
+    const auto want = typed.toLower().remove(u' ');
+    QList<QPair<int, QString>> hits;
+    for (const auto &name : names) {
+        const auto low = name.toLower();
+        const auto base = low.mid(low.lastIndexOf(u'/') + 1);
+        int score = 0;
+        if (want.isEmpty())
+            score = 1;
+        else if (base.startsWith(want))
+            score = 4000;
+        else if (base.contains(want))
+            score = 3000;
+        else if (low.contains(want))
+            score = 2000;
+        else { // letters in order, anywhere
+            int at = -1, from = 0;
+            for (const auto c : want) {
+                const int next = low.indexOf(c, at + 1);
+                if (next < 0) {
+                    from = -1;
+                    break;
+                }
+                from += next - at - 1;
+                at = next;
+            }
+            if (from < 0)
+                continue;
+            score = qMax(1, 1000 - from);
+        }
+        hits.append({-score * 1000 + int(qMin(name.size(), qsizetype(999))), name});
+    }
+    std::sort(hits.begin(), hits.end());
+    QStringList best;
+    for (const auto &h : std::as_const(hits).mid(0, most))
+        best << h.second;
+    return best;
+}
+
+void Window::quickOpen()
+{
+    if (m_folder.isEmpty())
+        return;
+    auto box = new QFrame(this, Qt::Popup);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setObjectName(u"palette"_s);
+    auto rows = new QVBoxLayout(box);
+    auto field = new QLineEdit;
+    field->setPlaceholderText(u"Type part of a file name"_s);
+    auto list = new QListWidget;
+    rows->addWidget(field);
+    rows->addWidget(list);
+    list->setFocusPolicy(Qt::NoFocus);
+    const auto fill = [this, list, field] {
+        list->clear();
+        list->addItems(rank(m_names, field->text()));
+        list->setCurrentRow(0);
+    };
+    const auto choose = [this, list, box] {
+        const auto item = list->currentItem();
+        const auto name = item ? item->text() : QString();
+        box->close();
+        if (!name.isEmpty())
+            openFile(m_folder + u'/' + name);
+    };
+    connect(field, &QLineEdit::textChanged, box, fill);
+    connect(field, &QLineEdit::returnPressed, box, choose);
+    connect(list, &QListWidget::itemClicked, box, choose);
+    for (const int step : {1, -1}) {
+        auto move = new QAction(box);
+        move->setShortcut(step > 0 ? Qt::Key_Down : Qt::Key_Up);
+        connect(move, &QAction::triggered, box, [list, step] { list->setCurrentRow(qBound(0, list->currentRow() + step, list->count() - 1)); });
+        field->addAction(move);
+    }
+    fill();
+    box->resize(qMin(680, width() - 60), 420);
+    box->move(mapToGlobal(QPoint((width() - box->width()) / 2, 60)));
+    box->show();
+    field->setFocus();
+}
+
+void Window::searchFor(const QString &words)
+{
+    m_found->clear();
+    drop(m_searching, this);
+    if (words.isEmpty() || m_folder.isEmpty()) {
+        m_foundNote->setText(m_folder.isEmpty() ? u"Open a folder first."_s : QString());
+        return;
+    }
+    saveAll(); // it looks at the disk
+    m_foundNote->setText(u"Looking…"_s);
+    auto process = m_searching = new QProcess(this);
+    process->setWorkingDirectory(m_folder);
+    connect(process, &QProcess::finished, this, [this, process] {
+        int count = 0;
+        const auto lines = process->readAllStandardOutput().split('\n');
+        QTreeWidgetItem *top = nullptr;
+        for (const auto &line : lines) {
+            const auto o = QJsonDocument::fromJson(line).object();
+            if (o[u"type"] != u"match"_s)
+                continue;
+            const auto d = o[u"data"].toObject();
+            const auto path = QDir::cleanPath(m_folder + u'/' + d[u"path"].toObject()[u"text"].toString());
+            if (!top || top->data(0, Qt::UserRole) != path) {
+                top = new QTreeWidgetItem(m_found, {QDir(m_folder).relativeFilePath(path)});
+                top->setData(0, Qt::UserRole, path);
+                top->setExpanded(true);
+            }
+            const auto text = d[u"lines"].toObject()[u"text"].toString();
+            const int number = d[u"line_number"].toInt();
+            auto item = new QTreeWidgetItem(top, {QString::number(number) + u"  "_s + text.trimmed().left(200)});
+            item->setData(0, Qt::UserRole, number - 1);
+            // rg counts bytes, the editor counts letters
+            const int bytes = d[u"submatches"].toArray().at(0).toObject()[u"start"].toInt();
+            item->setData(0, Qt::UserRole + 1, int(QString::fromUtf8(text.toUtf8().left(bytes)).size()));
+            if (++count == 1000)
+                break;
+        }
+        m_foundNote->setText(count == 0 ? u"Nothing found."_s : count == 1000 ? u"The first 1000 places."_s : count == 1 ? u"1 place"_s : u"%1 places"_s.arg(count));
+    });
+    process->start(u"rg"_s, {u"--json"_s, u"--fixed-strings"_s, u"--smart-case"_s, u"--max-count"_s, u"200"_s, u"--max-filesize"_s, u"4M"_s, u"--sort"_s, u"path"_s, u"--"_s, words, u"."_s});
+}
+
+// ── problems and running ────────────────────────────────────────────────────
+QString Window::fresh()
+{
+    const auto path = m_scratch.filePath(QString::number(++m_count));
+    QDir().mkpath(path + u"/live"_s);
+    return path;
+}
+
+void Window::check(File *file, bool asked)
+{
+    const auto path = file->document->url().toLocalFile();
+    const auto language = Languages::find(m_languages, path);
+    if (!language || language->check.isEmpty() || (!language->live && !asked)) {
+        if (asked)
+            m_message->setText(u"There is no check for this kind of file."_s);
+        return;
+    }
+    if (asked)
+        saveAll();
+    drop(file->checking, this);
+    const auto out = fresh();
+    const auto text = file->document->text();
+    const auto vars = Languages::variables(path, m_folder, out, text);
+    if (language->check.contains(u"$PROJECT") && vars[u"PROJECT"_s].isEmpty()) {
+        m_message->setText(u"There is no .csproj project around this file."_s);
+        return;
+    }
+    // A copy, so the check sees what you typed and not what was saved.
+    QFile copy(vars[u"LIVE"_s]);
+    if (!copy.open(QIODevice::WriteOnly))
+        return;
+    copy.write(text.toUtf8());
+    copy.close();
+    auto process = file->checking = new QProcess(this);
+    auto environment = QProcessEnvironment::systemEnvironment();
+    for (auto it = vars.cbegin(); it != vars.cend(); ++it)
+        environment.insert(it.key(), it.value());
+    environment.insert(u"LC_ALL"_s, u"C.UTF-8"_s);
+    process->setProcessEnvironment(environment);
+    process->setWorkingDirectory(vars[u"DIR"_s]);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    const auto done = [this, file, process, out, vars, language = *language, asked] {
+        file->problems->set({});
+        QList<Problem> here;
+        const auto output = QString::fromUtf8(process->readAll());
+        const auto all = Languages::problems(language, output, vars);
+        for (const auto &p : all) {
+            if (p.file == vars[u"FILE"_s])
+                here << p;
+        }
+        if (here.isEmpty() && !all.isEmpty()) // the trouble is in a file this one uses
+            for (auto p : all) {
+                p.text = QFileInfo(p.file).fileName() + u", line "_s + QString::number(p.line + 1) + u": "_s + p.text;
+                p.file = vars[u"FILE"_s];
+                p.line = 0;
+                p.column = -1;
+                here << p;
+            }
+        file->problems->set(here);
+        QDir(out).removeRecursively();
+        file->checking = nullptr;
+        process->deleteLater();
+        showProblems();
+        refresh();
+        if (asked) {
+            m_below->setCurrentIndex(0);
+            m_below->show();
+            if (here.isEmpty() && process->exitCode() != 0)
+                m_message->setText(u"The check did not work: "_s + output.trimmed().section(u'\n', -1).left(200));
+        }
+    };
+    connect(process, &QProcess::finished, this, done);
+    connect(process, &QObject::destroyed, [out] { QDir(out).removeRecursively(); });
+    QTimer::singleShot(60000, process, &QProcess::kill);
+    process->start(u"bash"_s, {u"-c"_s, language->check});
+    process->closeWriteChannel();
+}
+
+void Window::showProblems()
+{
+    m_list->clear();
+    int count = 0;
+    for (auto f : std::as_const(m_files)) {
+        if (!f->problems)
+            continue;
+        for (const auto &p : f->problems->list()) {
+            auto item = new QTreeWidgetItem(m_list, {p.text, QFileInfo(p.file).fileName() + u", line "_s + QString::number(p.line + 1)});
+            item->setForeground(0, p.error ? QColor(0xff, 0x8a, 0xa1) : QColor(0xfd, 0xbc, 0x4b));
+            item->setData(0, Qt::UserRole, p.file);
+            item->setData(0, Qt::UserRole + 1, p.line);
+            item->setData(0, Qt::UserRole + 2, qMax(0, p.column));
+            ++count;
+        }
+    }
+    if (!count)
+        new QTreeWidgetItem(m_list, {u"No problems found in the open files."_s});
+    m_below->setTabText(0, count ? u"Problems (%1)"_s.arg(count) : u"Problems"_s);
+}
+
+void Window::run()
+{
+    auto file = current();
+    const auto path = file ? file->document->url().toLocalFile() : QString();
+    const auto language = Languages::find(m_languages, path);
+    if (!language || language->run.isEmpty()) {
+        m_message->setText(u"Genesis does not know how to run this kind of file."_s);
+        return;
+    }
+    if (file->conflict) {
+        m_message->setText(u"First choose which version of this file to keep."_s);
+        return;
+    }
+    saveAll();
+    const auto vars = Languages::variables(path, m_folder, fresh(), file->document->text());
+    if (language->run.contains(u"$PROJECT") && vars[u"PROJECT"_s].isEmpty()) {
+        m_message->setText(u"There is no .csproj project around this file."_s);
+        return;
+    }
+    QStringList command{u"env"_s};
+    for (auto it = vars.cbegin(); it != vars.cend(); ++it)
+        command << it.key() + u'=' + it.value();
+    command << u"bash"_s << u"-c"_s
+            << u"("_s + language->run + u"\n)\ncode=$?\nif [ $code = 0 ]; then printf '\\n\\033[32mFinished.\\033[0m Press a key to close.'\n"
+                                        "else printf '\\n\\033[31mStopped with code %s.\\033[0m Press a key to close.' $code; fi\nread -rsn1"_s;
+    m_below->setCurrentWidget(m_run);
+    m_below->show();
+    if (!m_run->start(command, vars[u"DIR"_s]))
+        m_message->setText(u"The terminal could not be opened."_s);
+}
+
+void Window::shell()
+{
+    if (m_below->isVisible() && m_below->currentWidget() == m_shell && m_shell->running())
+        return m_below->hide();
+    m_below->setCurrentWidget(m_shell);
+    m_below->show();
+    if (!m_shell->running())
+        m_shell->start({qEnvironmentVariable("SHELL", u"bash"_s)}, m_folder.isEmpty() ? QDir::homePath() : m_folder);
+    m_shell->setFocus();
+}
+
+void Window::showClaude(bool ask)
+{
+    if (m_folder.isEmpty()) {
+        m_message->setText(u"Open a folder first. Claude works in that folder."_s);
+        return;
+    }
+    if (QStandardPaths::findExecutable(u"claude"_s).isEmpty()) {
+        m_message->setText(u"Claude Code is not installed."_s);
+        return;
+    }
+    saveAll();
+    const bool started = !m_claude->running();
+    m_claude->show();
+    if (started)
+        m_claude->start({u"claude"_s}, m_folder);
+    m_claude->setFocus();
+    auto file = current();
+    if (!ask || !file)
+        return;
+    auto about = u'@' + QDir(m_folder).relativeFilePath(file->document->url().toLocalFile());
+    const auto range = file->view->selection() ? file->view->selectionRange() : KTextEditor::Range(file->view->cursorPosition(), file->view->cursorPosition());
+    about += u"#L%1-%2 "_s.arg(range.start().line() + 1).arg(range.end().line() + 1);
+    // It needs a moment before it listens. You write the question and press Enter yourself.
+    QTimer::singleShot(started ? 2500 : 0, m_claude, [this, about] { m_claude->type(about); });
+}
+
+void Window::zoom(int step)
+{
+    m_size = qBound(8, m_size + step, 40);
+    settings().writeEntry("size", m_size);
+    for (auto f : std::as_const(m_files))
+        f->view->setConfigValue(u"font"_s, QFont(u"JetBrainsMonoNL Nerd Font"_s, m_size));
+}

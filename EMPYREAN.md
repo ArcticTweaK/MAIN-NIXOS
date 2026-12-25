@@ -507,6 +507,7 @@ modules/nixos/              SYSTEM level — one machine, all users.
   apps/
     default.nix             control flatpak browsers dev media office utilities RE
     control.nix             Empyrean Singularity: app, engine unit, polkit rule
+    genesis.nix             Empyrean Genesis, the code editor
     flatpak.nix             declarative Flatpak (Sober/Roblox is the reason)
     browsers.nix            Brave, Tor Browser, Ladybird
     dev.nix                 kitty, claude-code, claude-monitor, gh, devtoolbox, nixd, VS Code,
@@ -980,6 +981,7 @@ says nothing, so the default applies. `HM` = home-manager fixpoint, set inside
 |---|---|---|---|---|
 | `apps.control.enable` | control.nix | bool | false | **true** (2026-12-24) — Empyrean Singularity |
 | `apps.control.passwordlessCleanup` | control.nix | bool | false | **true** (2026-12-24) — no password for cleanup in the app |
+| `apps.genesis.enable` | genesis.nix | bool | false | **true** (2026-12-25) — Empyrean Genesis |
 | `apps.browsers.enable` | browsers.nix | bool | false | **true** |
 | `apps.browsers.brave` | browsers.nix | bool | **true** | — |
 | `apps.browsers.tor` | browsers.nix | bool | **true** | — |
@@ -1755,6 +1757,11 @@ outside the flake. The Roblox play VM
 
 ### 12.18 `arctic.apps` — `apps/`
 
+**`apps.genesis` — Empyrean Genesis** (2026-12-25). A light code editor in C++
+on Kate's engine: tabs, search, Run (F5), problems while you type, a terminal and
+Claude. VS Code stays for debugging, Unity and Roblox syncing. Keys, and how to add
+a language without a rebuild: `pkgs/empyrean-genesis/README.md`.
+
 **`apps.control` — Empyrean Singularity** (2026-12-24). The desktop successor
 to `nix-manage.sh`: live stats and 90 days of history, health checks, build /
 review / apply, generations, the Blueprint (this whole config as an editable map), storage, backups,
@@ -2245,6 +2252,7 @@ something is in the closure.
 | `security/tools.nix` | *crypto:* `age gnupg pinentry-qt sops keepassxc` · *proton:* `proton-vpn protonmail-desktop proton-pass proton-authenticator` · *opsec:* `exiftool mat2` · *audit:* `lynis aide` · *offensive:* `burpsuite` |
 | `security/clamav.nix` | `clamav` (+ the `scan` shell alias) |
 | `apps/control.nix` | **`empyrean-nixos-control`** (local; primary user only) + its polkit rule (system) |
+| `apps/genesis.nix` | **`empyrean-genesis`** (local; primary user only) |
 | `disk/backup.nix` | `empyrean-backup proton-drive-cli` (primary user only; restic is inside the tool) |
 | `security/secureboot.nix` | `sbctl` — installed only when Secure Boot is on, because that is when you need it for verification and recovery |
 | `apps/browsers.nix` | `brave tor-browser` · *ladybird:* `ladybird` |
@@ -2393,6 +2401,7 @@ connections get no replies from sockets owned by uid 1000–29999.
 | `~/.local/share/plasma-manager/scripts/` | plasma-manager | the one-shot theme-apply script and its hash guard |
 | `~/.local/share/empyrean-control/` | the engine | history database, the waiting build's GC root, the lock file from before an update |
 | `~/.config/empyrean-control/` | the window | preferences, and `plugins/` for your own pages |
+| `~/.config/empyrean-genesisrc`, `~/.config/empyrean-genesis/` | Empyrean Genesis | recent folders and open files; your own `languages.json` |
 | `~/.local/share/empyrean-backup/` | `empyrean-backup` | the local restic repository, its password (0600) and `status.json` |
 | `*.hm-bak` | home-manager | what `backupFileExtension` renames a conflicting dotfile to |
 | `/tmp` | tmpfs, 50% of RAM | where the nix daemon builds |

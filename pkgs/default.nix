@@ -16,4 +16,7 @@
 
   # This computer's own control center. Switch: arctic.apps.control.enable.
   empyrean-nixos-control = pkgs.callPackage ./empyrean-nixos-control { };
+
+  # This computer's own code editor. Switch: arctic.apps.genesis.enable.
+  empyrean-genesis = pkgs.callPackage ./empyrean-genesis { };
 }
