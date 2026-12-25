@@ -55,6 +55,8 @@ Page {
     }
     Empty { fetch: got; empty: page.s.exists ? "" : "There is no folder at " + page.s.folder + "." }
 
+    StudyPath { visible: page.s.groups.length > 0; groups: page.s.groups; roomy: page.roomy; onOpen: url => page.show(url) }
+
     GridLayout {
         visible: page.s.groups.length > 0
         columns: page.roomy ? 2 : 1

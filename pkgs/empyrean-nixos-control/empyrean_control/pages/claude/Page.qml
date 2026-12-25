@@ -8,6 +8,10 @@ Item {
     id: page
     readonly property var c: Engine.chat
     readonly property var ask: c.ask || null
+    property var models: [{ key: "", text: "Usual model" }]
+    readonly property var offered: c.models || []
+    // Only when the list really changed: a new list would close the open menu.
+    onOfferedChanged: if (offered.length && JSON.stringify(offered) !== JSON.stringify(models)) models = offered
     readonly property bool blank: rows.count === 0
     property int first: 0          // older messages wait behind a button
     property int sent: 0
@@ -263,7 +267,7 @@ Item {
                         }
                         Choice {
                             about: "Model"
-                            model: [{ key: "", text: "Usual model" }, { key: "opus", text: "Opus" }, { key: "sonnet", text: "Sonnet" }, { key: "haiku", text: "Haiku" }]
+                            model: page.models
                             currentIndex: Math.max(0, model.findIndex(m => m.key === page.c.model))
                             onActivated: i => page.set("model", model[i].key)
                         }

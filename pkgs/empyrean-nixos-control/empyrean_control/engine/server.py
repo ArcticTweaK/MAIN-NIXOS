@@ -444,13 +444,15 @@ class Engine:
         log.info("ready on %s", path)
         if self.site.flag.exists():
             await asyncio.to_thread(self.site.switch, True)
+        learning = asyncio.create_task(self.chat.learn())
         await self.closing.wait()
+        learning.cancel()
         self.chat.save()
         self.chat.close()
         await asyncio.to_thread(self.site.stop)
         for task in [*loops, *self.jobs.tasks]:
             task.cancel()
-        await asyncio.gather(*loops, *self.jobs.tasks, return_exceptions=True)
+        await asyncio.gather(learning, *loops, *self.jobs.tasks, return_exceptions=True)
         server.close()
         self.history.close()
         path.unlink(missing_ok=True)

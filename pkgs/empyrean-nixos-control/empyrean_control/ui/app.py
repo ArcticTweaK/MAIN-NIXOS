@@ -62,7 +62,7 @@ class Prefs(QObject):
 
     changed = Signal()
     pagesChanged = Signal()
-    DEFAULTS = {"tray": True, "motion": True, "plugins": [], "page": "home"}
+    DEFAULTS = {"tray": True, "motion": True, "plugins": [], "page": "home", "steps": []}
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -87,9 +87,16 @@ class Prefs(QObject):
     tray = Property(bool, lambda s: s.data["tray"], lambda s, v: s.put("tray", v), notify=changed)
     motion = Property(bool, lambda s: s.data["motion"], lambda s, v: s.put("motion", v), notify=changed)
     page = Property(str, lambda s: s.data["page"], lambda s, v: s.put("page", v), notify=changed)
+    steps = Property("QVariant", lambda s: s.data["steps"], notify=changed)
     pages = Property("QVariant", lambda s: s._pages, notify=pagesChanged)
     plugins = Property("QVariant", lambda s: s._plugins, notify=pagesChanged)
     pluginFolder = Property(str, lambda s: str(paths.user_plugins()), constant=True)
+
+    @Slot(str, bool)
+    def markStep(self, ident, on):
+        """Tick a step of the EMPYREAN path."""
+        rest = [s for s in self.data["steps"] if s != ident]
+        self.put("steps", [*rest, ident] if on else rest)
 
     @Slot(str, bool)
     def enablePlugin(self, ident, on):

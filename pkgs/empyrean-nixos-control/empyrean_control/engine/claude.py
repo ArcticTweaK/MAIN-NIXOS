@@ -25,7 +25,14 @@ from .shell import ENV
 
 log = logging.getLogger("claude")
 MODES = {"manual", "acceptEdits", "auto"}
-MODELS = {"", "opus", "sonnet", "haiku"}
+# Exact names on purpose. "opus" means whatever the installed Claude Code thinks is
+# newest: on 2026-12-25 that was still Opus 5.5. It adds the others it knows (`learn`).
+MODELS = {
+    "claude-opus-5-6": "Hard work and everyday tasks",
+    "claude-sonnet-5-6": "Quicker, lighter on your limits",
+    "claude-haiku-5-5": "Fastest, for quick answers",
+    "claude-fable-5-2": "The toughest work. Can need paid usage credits",
+}
 EFFORTS = {"", "low", "medium", "high"}
 IDLE = 15 * 60  # seconds before an unused process is closed; the chat itself stays
 KEEP = 60  # chats remembered here
@@ -55,6 +62,12 @@ After changing the config, say what changed and that the user can press "Build m
 - Commit or push only when asked. Never print secrets or decrypted sops files.
 - Ask questions in plain text and end the turn; there is no question dialog.
 - The user is not a programmer by trade. Lead with the answer, keep it short and plain."""
+
+
+def model_name(ident):
+    """claude-opus-5-6 -> Opus 5.6"""
+    found = re.fullmatch(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[\w+\])?", ident)
+    return found[1].title() + " " + ".".join(filter(None, found.groups()[1:])) if found else ident
 
 
 def clip(text, limit=SHOWN):
@@ -113,6 +126,10 @@ class Chat:
         with contextlib.suppress(OSError, ValueError):
             stored = json.loads((paths.data_dir() / "claude.json").read_text())
             self.settings |= {k: v for k, v in stored.items() if k in self.settings}
+        self.models, self.usual = dict(MODELS), ""
+        chosen = self.settings["model"]
+        if chosen and not chosen.startswith("claude-"):  # saved as "opus" before 2026-12-25
+            self.settings["model"] = next((m for m in MODELS if m.startswith(f"claude-{chosen}-")), "")
         self.clear()
 
     def clear(self):
@@ -134,6 +151,10 @@ class Chat:
             "signin": self.signin,
             "touched": self.touched,
             "using": self.model,
+            "models": [
+                {"key": "", "text": f"Usual model ({model_name(self.usual)})" if self.usual else "Usual model", "about": "What Claude Code picks by itself"},
+                *({"key": key, "text": model_name(key), "about": about} for key, about in self.models.items()),
+            ],
             **self.settings,
         }
         return row | {"items": self.items} if whole else row
@@ -176,6 +197,42 @@ class Chat:
             if self.settings[flag]:
                 words += ["--" + flag, self.settings[flag]]
         return words + (["--resume", self.session] if self.session else [])
+
+    async def learn(self):
+        """Ask Claude Code which models it knows. Sends no message, so it uses none of your limits."""
+        program = shutil.which("claude")
+        if not program:
+            return
+        ask = {"type": "control_request", "request_id": "models", "request": {"subtype": "initialize"}}
+        process = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                program, "-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--strict-mcp-config",
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                cwd=paths.flake_dir(), env=ENV, limit=1 << 26, start_new_session=True,
+            )  # fmt: skip
+            process.stdin.write(json.dumps(ask).encode() + b"\n")
+            async with asyncio.timeout(30):
+                async for line in process.stdout:
+                    message = json.loads(line)
+                    if message.get("type") == "control_response":
+                        self.know(message["response"]["response"]["models"])
+                        break
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, TimeoutError) as error:
+            log.info("models not learned: %r", error)
+        finally:
+            self.kill(process)
+            if process:
+                await process.wait()
+
+    def know(self, rows):
+        for row in rows:
+            ident = row.get("resolvedModel") or ""
+            if row.get("value") == "default":
+                self.usual = ident
+            if ident.startswith("claude-"):
+                self.models.setdefault(ident, row.get("description", "").partition(" \u00b7 ")[2])
+        self.tell()
 
     def brief(self):
         return BRIEF.format(
@@ -438,7 +495,7 @@ class Chat:
             self.finish()
 
     def set(self, key, value):
-        allowed = {"mode": MODES, "model": MODELS, "effort": EFFORTS}.get(key)
+        allowed = {"mode": MODES, "model": {"", *self.models}, "effort": EFFORTS}.get(key)
         if allowed is None or value not in allowed:
             raise Refused("That is not a setting.")
         if self.busy:

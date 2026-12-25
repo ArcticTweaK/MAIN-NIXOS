@@ -165,6 +165,34 @@ def test_what_claude_is_told(chat):
     assert claude.describe("Edit", {"file_path": str(paths.flake_dir() / "a.nix"), "old_string": "x", "new_string": "y"}) == ("Edit a.nix", "- x\n+ y")
 
 
+def test_models_carry_their_version(chat):
+    names = {m["key"]: m["text"] for m in chat.state()["models"]}
+    assert names["claude-opus-5-6"] == "Opus 5.6" and names[""] == "Usual model"
+    assert claude.model_name("claude-haiku-4-5-20251001") == "Haiku 4.5" and claude.model_name("odd") == "odd"
+    chat.know([{"value": "default", "resolvedModel": "claude-opus-5-5", "description": "Opus 5.5 \u00b7 For complex work"}, {"value": "x"}])
+    rows = chat.state()["models"]
+    assert rows[0]["text"] == "Usual model (Opus 5.5)" and rows[-1] == {"key": "claude-opus-5-5", "text": "Opus 5.5", "about": "For complex work"}
+    chat.set("model", "claude-opus-5-5")
+    assert "claude-opus-5-5" in chat.command()
+
+
+def test_an_old_choice_becomes_the_newest_version(chat):
+    (paths.data_dir() / "claude.json").write_text('{"model": "opus"}')
+    assert claude.Chat(lambda *_: None, lambda *_: None).settings["model"] == "claude-opus-5-6"
+
+
+def test_models_are_learned_without_a_message(chat, tmp_path):
+    (tmp_path / "claude").write_text("""#!%s
+import json, sys
+asked = json.loads(sys.stdin.readline())
+assert asked["request"]["subtype"] == "initialize"
+print(json.dumps({"type": "control_response", "response": {"response": {"models": [{"value": "new", "resolvedModel": "claude-opus-6", "description": "Opus 6"}]}}}), flush=True)
+sys.stdin.read()
+""" % sys.executable)
+    play(chat.learn)
+    assert chat.models["claude-opus-6"] == ""
+
+
 def test_look_only_reads():
     from empyrean_control.engine.server import LOOK, Engine
 
