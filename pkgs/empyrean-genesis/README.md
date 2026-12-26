@@ -68,6 +68,7 @@ one with the same `name`. No rebuild, only a restart of the editor.
 | `src/server.*`, `src/smart.*` | talks to language servers; suggestions and hover text |
 | `src/debugger.*` | talks to the debuggers (Debug Adapter Protocol); their page and console |
 | `src/wire.h` | how both kinds of messages are packed |
+| `src/foreground.cpp` | gives the terminal back after Python's debugger |
 | `data/wait.cs` | lets a C# program wait in the terminal until its debugger holds it |
 | `src/git.*`, `src/chooser.*` | the Git page; the box for commands and files |
 | `src/explorer.*` | the file list, its icons (vscode-icons, MIT) and the bar at the left |

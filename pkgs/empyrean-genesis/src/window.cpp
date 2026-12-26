@@ -1232,16 +1232,17 @@ File *Window::program(const Language *&language)
     return file;
 }
 
-// Starts it in the Run tab, which stays open until you have read the end.
+// Starts it in the Run tab, which stays open until you have read the end. $0 is
+// src/foreground.cpp: without it no key can be read after Python's debugger.
 bool Window::inTerminal(const QStringList &command, const QString &folder)
 {
     m_below->setCurrentWidget(m_run);
     m_below->show();
     const bool started = m_run->start(QStringList{u"bash"_s, u"-c"_s,
-                                      u"exec 3>&2 2>/dev/null\n\"$@\" 2>&3\ncode=$?\n" // bash itself keeps quiet about a stopped program
+                                      u"exec 3>&2 2>/dev/null\n\"$@\" 2>&3\ncode=$?\n\"$0\"\n" // bash itself keeps quiet about a stopped program
                                       "if [ $code = 0 ]; then printf '\\n\\033[32mFinished.\\033[0m Press a key to close.'\n"
                                       "elif [ $code = 137 ] || [ $code = 143 ]; then printf '\\nStopped. Press a key to close.'\n"
-                                      "else printf '\\n\\033[31mStopped with code %s.\\033[0m Press a key to close.' $code; fi\nread -rsn1"_s, u"run"_s} + command, folder);
+                                      "else printf '\\n\\033[31mStopped with code %s.\\033[0m Press a key to close.' $code; fi\nread -rsn1"_s, QCoreApplication::applicationDirPath() + u"/genesis-foreground"_s} + command, folder);
     if (!started)
         m_message->setText(u"The terminal could not be opened."_s);
     return started;

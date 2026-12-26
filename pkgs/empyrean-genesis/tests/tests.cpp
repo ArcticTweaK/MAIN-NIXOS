@@ -867,7 +867,9 @@ private Q_SLOTS:
         QCOMPARE(file.readAll().trimmed(), QByteArray("Ada12"));
         QTRY_COMPARE_WITH_TIMEOUT(d->state(), Debugger::Off, 10000);
         QVERIFY(trouble.isEmpty());
-        QTest::qWait(300);
+        QTest::qWait(700);
+        const auto terminals = w.findChildren<Terminal *>();
+        QVERIFY(std::any_of(terminals.begin(), terminals.end(), [](Terminal *t) { return t->running(); })); // its output stays
         // again, and stopped in the middle: nothing may stay behind
         QFile::remove(proof);
         w.go();
@@ -877,6 +879,65 @@ private Q_SLOTS:
         QTest::qWait(1500);
         QVERIFY(!QFileInfo::exists(proof));
         shot(w, qPrintable(u"debug-end-"_s + tag.left(1)));
+        w.close();
+    }
+    void theDebugKeysWork()
+    {
+        if (!have("debugpy-adapter") || qEnvironmentVariableIsSet("NIX_BUILD_TOP"))
+            QSKIP("needs a desktop with the debuggers");
+        const auto path = put(u"keys/test.py"_s, "total = 0\nfor number in [5, 10, 20]:\n    total = total + number\n    print(\"Total is\", total)\nname = input(\"Your name? \")\nprint(\"Hi\", name)\n");
+        Window w;
+        w.resize(1300, 860);
+        w.show();
+        w.openFolder(QFileInfo(path).absolutePath());
+        auto f = w.openFile(path);
+        w.activateWindow();
+        QTRY_VERIFY(QApplication::focusWidget());
+        auto d = w.debugger();
+        const auto key = [](Qt::Key k) { QTest::keyClick(QApplication::focusWidget(), k); };
+        const auto at = [&](int line, const char *total) {
+            return QTest::qWaitFor([&] {
+                if (d->state() != Debugger::Paused || d->frames().value(d->frame()).line != line)
+                    return false;
+                for (QTreeWidgetItemIterator i(w.debugPage()->variables()); *i; ++i)
+                    if ((*i)->text(0) == u"total" && (*i)->text(1) == QLatin1String(total))
+                        return true;
+                return false;
+            }, 20000);
+        };
+        f->view->setCursorPosition({2, 4});
+        key(Qt::Key_F9);
+        QCOMPARE(d->breaks().value(path), QList<int>{2});
+        key(Qt::Key_F5);
+        QVERIFY(at(2, "0"));
+        key(Qt::Key_F10);
+        QVERIFY(at(3, "5"));
+        shot(w, "keys-step");
+        key(Qt::Key_F10);
+        QVERIFY(at(1, "5"));
+        key(Qt::Key_F5); // round the loop, to the dot again
+        QVERIFY(at(2, "5"));
+        key(Qt::Key_F9);
+        QVERIFY(d->breaks().isEmpty());
+        key(Qt::Key_F5);
+        QTRY_COMPARE(d->state(), Debugger::Running);
+        QTest::qWait(1000);
+        QCOMPARE(d->state(), Debugger::Running); // it waits for the name
+        for (auto t : w.findChildren<Terminal *>())
+            t->type(u"Arctic\r"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(d->state(), Debugger::Off, 10000);
+        QTest::qWait(700);
+        shot(w, "keys-end");
+        const auto open = [&] {
+            int n = 0;
+            for (auto t : w.findChildren<Terminal *>())
+                n += t->running();
+            return n;
+        };
+        QCOMPARE(open(), 1); // what it printed stays until you press a key
+        for (auto t : w.findChildren<Terminal *>())
+            t->type(u"x"_s);
+        QTRY_COMPARE(open(), 0);
         w.close();
     }
     void debuggerExplainsErrors()
