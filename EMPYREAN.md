@@ -1759,8 +1759,8 @@ outside the flake. The Roblox play VM
 
 **`apps.genesis` — Empyrean Code Editor** (2026-12-25). A light code editor in C++
 on Kate's engine: tabs, search, Run (F5), problems while you type, a terminal and
-Claude, and a debugger for Java, Python and C#. VS Code stays for Unity and
-Roblox syncing. Keys, and how to add
+Claude, a debugger for Java, Python and C#, and Roblox syncing with Rojo (only
+when asked). VS Code stays for Unity. Keys, and how to add
 a language without a rebuild: `pkgs/empyrean-genesis/README.md`.
 
 **`apps.control` — Empyrean Control Center** (2026-12-24). The desktop successor

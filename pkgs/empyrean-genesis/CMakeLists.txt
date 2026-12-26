@@ -18,7 +18,7 @@ add_compile_definitions(QT_NO_CAST_FROM_BYTEARRAY GENESIS_VERSION="${PROJECT_VER
 set(GENESIS_ICONS "" CACHE PATH "The vscode-icons extension")
 set(GENESIS_JAVA_DEBUG "" CACHE FILEPATH "The plugin of java-debug")
 set(GENESIS_SHARP_WAIT "" CACHE FILEPATH "data/wait.cs, compiled")
-add_library(genesis OBJECT src/chooser.cpp src/debugger.cpp src/explorer.cpp src/git.cpp src/languages.cpp src/problems.cpp src/server.cpp src/smart.cpp src/terminal.cpp src/window.cpp data/genesis.qrc)
+add_library(genesis OBJECT src/chooser.cpp src/debugger.cpp src/explorer.cpp src/git.cpp src/languages.cpp src/problems.cpp src/rojo.cpp src/server.cpp src/smart.cpp src/terminal.cpp src/window.cpp data/genesis.qrc)
 target_include_directories(genesis PUBLIC src)
 target_compile_definitions(genesis PRIVATE GENESIS_ICONS="${GENESIS_ICONS}" GENESIS_JAVA_DEBUG="${GENESIS_JAVA_DEBUG}" GENESIS_SHARP_WAIT="${GENESIS_SHARP_WAIT}")
 target_link_libraries(genesis PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network KF6::TextEditor KF6::Parts KF6::XmlGui KF6::I18n KF6::CoreAddons KF6::SyntaxHighlighting)

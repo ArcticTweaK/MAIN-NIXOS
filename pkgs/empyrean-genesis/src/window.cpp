@@ -4,6 +4,7 @@
 #include "explorer.h"
 #include "git.h"
 #include "problems.h"
+#include "rojo.h"
 #include "server.h"
 #include "smart.h"
 #include "terminal.h"
@@ -98,6 +99,9 @@ void Window::dress(QApplication &app)
     first("KTextEditor Renderer", "Word Wrap Marker", true);
     first("KTextEditor Document", "Remove Spaces", 1); // on the lines you changed
     first("KTextEditor Document", "Newline at End of File", true);
+    // What saves your typing from a crash belongs with us, not between your files.
+    first("KTextEditor Document", "Swap File Mode", 2);
+    first("KTextEditor Document", "Swap Directory", QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + u"/empyrean-genesis/unsaved"_s);
 
     app.setStyle(QStyleFactory::create(u"Fusion"_s));
     QPalette p;
@@ -158,6 +162,7 @@ Window::Window()
     m_tabs->setCornerWidget(steps());
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
         refresh();
+        roblox();
         if (auto f = current(); f && f->title.isEmpty())
             m_tree->reveal(f->document->url().toLocalFile());
     });
@@ -185,6 +190,10 @@ Window::Window()
         s->setChildrenCollapsible(false);
     }
     m_claude->setMinimumWidth(320);
+    auto grow = m_claude->sizePolicy();
+    grow.setVerticalStretch(1);
+    m_claude->setSizePolicy(grow);
+    connect(m_claude, &Terminal::changed, this, &Window::refresh, Qt::QueuedConnection);
     m_claude->hide();
     m_below->hide();
     auto whole = new QWidget;
@@ -202,7 +211,23 @@ Window::Window()
     statusBar()->addWidget(m_troubles = new QPushButton);
     connect(m_branch, &QPushButton::clicked, this, [this] { page(2); });
     connect(m_troubles, &QPushButton::clicked, this, [this] { below(m_list); });
+    statusBar()->addWidget(m_studio = new QPushButton);
+    m_studio->hide();
+    connect(m_studio, &QPushButton::clicked, this, [this] { sync(); });
     statusBar()->addWidget(m_message = new QLabel, 1);
+    m_rojo = new Rojo(m_scratch.filePath(u"game.json"_s), this);
+    connect(m_rojo, &Rojo::trouble, m_message, &QLabel::setText);
+    connect(m_rojo, &Rojo::changed, this, [this] {
+        if (m_rojo->port())
+            m_message->setText(u"%1 is ready to sync. In Roblox Studio: Plugins, Rojo, Connect."_s.arg(Rojo::name(m_rojo->served())));
+        roblox();
+    });
+    connect(m_rojo, &Rojo::mapped, this, [this] { mapped(); });
+    connect(m_rojo, &Rojo::touched, this, [this](const QStringList &files) {
+        for (auto s : std::as_const(m_servers))
+            if (s->language().id == u"luau")
+                s->touched(files);
+    });
     statusBar()->addPermanentWidget(m_place = new QLabel);
     statusBar()->addPermanentWidget(m_kind = new QLabel);
     menus();
@@ -228,6 +253,7 @@ Window::~Window()
     m_tabs->disconnect(this);
     m_debugger->disconnect();
     delete m_debugger;
+    m_rojo->disconnect(this);
     drop(m_building, this);
     drop(m_naming, this);
     drop(m_searching, this);
@@ -582,6 +608,13 @@ void Window::menus()
         m_message->setText(u"Your changes count after you start the editor again."_s);
     });
 
+    auto roblox = menuBar()->addMenu(u"Roblox"_s);
+    roblox->addAction(u"Sync with Roblox Studio…"_s, this, [this] { sync(); });
+    roblox->addAction(u"Stop syncing"_s, this, [this] {
+        m_message->setText(m_rojo->served().isEmpty() ? u"Nothing is syncing."_s : u"Syncing stopped. What is in Studio stays there."_s);
+        m_rojo->stop();
+    });
+
     auto view = menuBar()->addMenu(u"View"_s);
     add(view, u"Files"_s, QKeySequence(u"Ctrl+Shift+E"_s), [this] { page(0); });
     add(view, u"Search in all files"_s, QKeySequence(u"Ctrl+Shift+F"_s), [this] {
@@ -605,6 +638,7 @@ void Window::menus()
             m_claude->hide();
         else
             showClaude(false);
+        refresh();
     });
     add(claude, u"Ask about this code"_s, QKeySequence(u"Alt+K"_s), [this] { showClaude(true); });
 
@@ -636,7 +670,11 @@ void Window::openFolder(const QString &path)
     stop();
     for (const auto &file : m_debugger->breaks().keys())
         m_debugger->setBreaks(file, {});
+    m_names.clear();
     m_folder = folder;
+    m_rojo->stop();
+    m_rojo->follow({});
+    roblox();
     m_lastProgram.clear();
     for (const auto &entry : settings(u"Breakpoints"_s).readEntry(folder, QStringList())) {
         const auto path = folder + u'/' + entry.section(u':', 0, -2);
@@ -924,8 +962,41 @@ void Window::closeEvent(QCloseEvent *event)
         event->ignore();
 }
 
+// With no file open, Claude gets the whole middle, as in VS Code. Opening a file
+// puts it back at the side, as wide as it was.
+void Window::arrange()
+{
+    const bool whole = m_files.isEmpty() && m_claude->running() && !m_claude->isHidden();
+    if (whole == m_whole)
+        return;
+    m_whole = whole;
+    const bool typing = m_claude->isAncestorOf(QApplication::focusWidget());
+    const bool hidden = m_claude->isHidden();
+    if (whole) {
+        m_shares = m_across->sizes();
+        const auto rows = m_down->sizes();
+        m_down->insertWidget(0, m_claude);
+        m_middle->hide();
+        m_down->setSizes({rows[0], 0, rows[1] ? rows[1] : 260}); // a hidden one says 0
+    } else {
+        const auto rows = m_down->sizes();
+        m_across->addWidget(m_claude);
+        m_middle->show();
+        m_down->setSizes({rows[0], rows[2] ? rows[2] : 260});
+        const int all = m_shares[0] + m_shares[1] + m_shares[2];
+        if (!m_shares[2]) // it was not there before
+            m_shares = {m_shares[0], all - m_shares[0] - all * 2 / 5, all * 2 / 5};
+        m_shares[0] = m_across->sizes()[0]; // the file list may have changed since
+        m_across->setSizes(m_shares);
+    }
+    m_claude->setHidden(hidden);
+    if (!hidden && (typing || whole))
+        m_claude->setFocus();
+}
+
 void Window::refresh()
 {
+    arrange();
     auto file = current();
     for (auto f : std::as_const(m_files))
         m_tabs->setTabText(m_tabs->indexOf(f->view), !f->title.isEmpty() ? f->title : f->document->url().fileName() + (f->document->isModified() ? u" •"_s : QString()));
@@ -1039,6 +1110,7 @@ void Window::listNames()
     connect(m_naming, &QProcess::finished, this, [this] {
         m_names = QString::fromUtf8(m_naming->readAllStandardOutput()).split(u'\0', Qt::SkipEmptyParts).mid(0, 50000);
         m_names.sort();
+        roblox();
     });
     m_naming->start(u"rg"_s, {u"--files"_s, u"--null"_s, u"--no-messages"_s});
 }
@@ -1549,6 +1621,7 @@ void Window::showClaude(bool ask)
     m_claude->show();
     if (started)
         m_claude->start({u"claude"_s}, m_folder);
+    refresh();
     m_claude->setFocus();
     auto file = current();
     if (!ask || !file)
@@ -1567,6 +1640,76 @@ static bool yours(const QString &folder)
     return folder.startsWith(home + u'/') && !folder.startsWith(home + u"/Downloads"_s);
 }
 
+// ── Roblox ──────────────────────────────────────────────────────────────────
+QStringList Window::projects() const
+{
+    QStringList all;
+    for (const auto &n : m_names)
+        if (n.endsWith(u".project.json"))
+            all << m_folder + u'/' + n;
+    return all;
+}
+
+// Keeps the map of the game and the button in the status bar right.
+void Window::roblox()
+{
+    const auto all = projects();
+    const auto served = m_rojo->served();
+    m_studio->setVisible(!all.isEmpty() || !served.isEmpty());
+    m_studio->setText(served.isEmpty() ? u"Rojo: off"_s : (m_rojo->port() ? u"Rojo: %1"_s : u"Rojo: %1 (starting…)"_s).arg(Rojo::name(served)));
+    m_studio->setToolTip(served.isEmpty() ? u"Sync a project with Roblox Studio"_s : u"%1\nPort %2"_s.arg(served).arg(m_rojo->port()));
+    m_studio->setProperty("on", m_rojo->port() > 0);
+    m_studio->style()->polish(m_studio);
+    const auto file = current();
+    if (std::none_of(m_files.cbegin(), m_files.cend(), [](File *f) { return f->server && f->server->language().id == u"luau"; }))
+        return m_rojo->follow({}); // nobody asks for the map
+    if (!file || !file->server || file->server->language().id != u"luau")
+        return;
+    bool above = false;
+    const auto mine = Rojo::nearest(all, file->document->url().toLocalFile(), &above);
+    // Code that several games share belongs to the one you were just in.
+    if (!mine.isEmpty() && (above || !all.contains(m_rojo->followed())))
+        m_rojo->follow(mine);
+}
+
+QJsonObject Window::withMap(QJsonObject settings) const
+{
+    if (!QFileInfo::exists(m_rojo->map()))
+        return settings;
+    auto luau = settings[u"luau-lsp"_s].toObject();
+    auto map = luau[u"sourcemap"_s].toObject();
+    map[u"sourcemapFile"_s] = m_rojo->map();
+    luau[u"sourcemap"_s] = map;
+    settings[u"luau-lsp"_s] = luau;
+    return settings;
+}
+
+void Window::mapped()
+{
+    for (auto s : std::as_const(m_servers))
+        if (s->language().id == u"luau")
+            s->configure(withMap(s->language().settings));
+}
+
+void Window::sync()
+{
+    QList<Choice> all;
+    const auto served = m_rojo->served();
+    if (!served.isEmpty())
+        all.append({u"Stop syncing "_s + Rojo::name(served), {}, [this] {
+            m_rojo->stop();
+            m_message->setText(u"Syncing stopped. What is in Studio stays there."_s);
+        }});
+    for (const auto &p : projects())
+        if (p != served)
+            all.append({u"Sync "_s + Rojo::name(p), p.mid(m_folder.size() + 1), [this, p] { m_rojo->serve(p); }});
+    if (all.isEmpty()) {
+        m_message->setText(u"There is no Rojo project (default.project.json) in this folder."_s);
+        return;
+    }
+    m_chooser = new Chooser(this, u"Roblox Studio takes over what is in the project you choose"_s, all);
+}
+
 void Window::attach(File *file)
 {
     const auto language = Languages::find(m_languages, file->document->url().toLocalFile());
@@ -1580,6 +1723,8 @@ void Window::attach(File *file)
         auto own = *language;
         if (own.debug == u"java" && QFileInfo::exists(QString::fromLatin1(GENESIS_JAVA_DEBUG)))
             own.settings[u"bundles"_s] = QJsonArray{QString::fromLatin1(GENESIS_JAVA_DEBUG)};
+        if (own.id == u"luau")
+            own.settings = withMap(own.settings);
         server = new Server(own, m_folder, this);
         connect(server, &Server::changed, this, [this, s = server] {
             for (auto f : std::as_const(m_files))

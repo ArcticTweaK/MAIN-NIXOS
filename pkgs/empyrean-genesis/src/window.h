@@ -16,6 +16,7 @@ class Debugger;
 class Explorer;
 class Git;
 class Problems;
+class Rojo;
 class Server;
 class Smart;
 class Terminal;
@@ -77,6 +78,8 @@ public:
     void apply(const QJsonObject &workspaceEdit);
     void showText(const QString &title, const QString &text);
     Git *git() const { return m_git; }
+    Rojo *rojo() const { return m_rojo; }
+    void sync(); // choose what Roblox Studio may take over
     void showClaude(bool ask);
     File *current() const;
     QString folder() const { return m_folder; }
@@ -115,6 +118,11 @@ private:
     QString fresh(); // a new empty folder for build output
     File *of(const QString &path) const;
     void shell();
+    void arrange();
+    QStringList projects() const; // of Rojo, in this folder
+    void roblox();
+    void mapped();
+    QJsonObject withMap(QJsonObject settings) const;
     File *program(const Language *&language); // what F5 means now
     QWidget *steps();
     void hold(const Language &language, const QMap<QString, QString> &vars);
@@ -130,6 +138,8 @@ private:
     QStringList m_names;
     QTemporaryDir m_scratch;
     int m_count = 0;
+    bool m_whole = false; // Claude has the place of the files
+    QList<int> m_shares; // the widths from before that
     int m_size = 14;
 
     QFileSystemModel *m_model;
@@ -146,8 +156,9 @@ private:
     QProcess *m_searching = nullptr, *m_naming = nullptr;
     QToolButton *m_runButton;
     Git *m_git;
+    Rojo *m_rojo;
     QList<BarButton *> m_buttons;
-    QPushButton *m_branch, *m_troubles;
+    QPushButton *m_branch, *m_troubles, *m_studio;
     QHash<QString, Server *> m_servers;
     QList<QAction *> m_actions;
     QList<QPair<QString, KTextEditor::Cursor>> m_before;

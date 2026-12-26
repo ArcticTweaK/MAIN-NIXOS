@@ -23,6 +23,8 @@ public:
     // Asks about a place in a file. An error or a dead server answers null.
     void ask(const QString &method, KTextEditor::Document *document, KTextEditor::Cursor at, const Answer &answer, QJsonObject more = {});
     void ask(const QString &method, const QJsonObject &params, const Answer &answer);
+    void configure(const QJsonObject &settings); // new settings, or the same again to have them reread
+    void touched(const QStringList &files); // changed on disk by something else
     bool ready() const { return m_ready; }
     const Language &language() const { return m_language; }
     QString triggers() const { return m_triggers; }
@@ -44,6 +46,7 @@ private:
     void write(const QJsonObject &message);
     void tell(const QString &method, const QJsonObject &params);
     void flush();
+    void again();
     void opened(KTextEditor::Document *document);
     static QString uri(KTextEditor::Document *document);
     Language m_language;
@@ -51,7 +54,7 @@ private:
     QProcess m_process;
     QByteArray m_in;
     QTimer m_wait;
-    bool m_ready = false;
+    bool m_ready = false, m_again = false;
     int m_id = 0;
     QHash<int, Answer> m_answers;
     QHash<KTextEditor::Document *, int> m_documents; // and their version

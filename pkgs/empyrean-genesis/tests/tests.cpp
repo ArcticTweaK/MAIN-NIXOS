@@ -3,6 +3,7 @@
 #include "explorer.h"
 #include "git.h"
 #include "problems.h"
+#include "rojo.h"
 #include "server.h"
 #include "smart.h"
 #include "terminal.h"
@@ -13,6 +14,10 @@
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QProcess>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QStandardPaths>
 #include <QTest>
 #include <QTreeWidget>
@@ -48,6 +53,7 @@ private Q_SLOTS:
         // Own folders for settings. Not Qt's test mode: with it the engine ignores its settings.
         qputenv("XDG_CONFIG_HOME", m_box.filePath(u".config"_s).toUtf8());
         qputenv("XDG_CACHE_HOME", m_box.filePath(u".cache"_s).toUtf8());
+        qputenv("XDG_STATE_HOME", m_box.filePath(u".state"_s).toUtf8());
         QCoreApplication::setApplicationName(u"genesis-tests"_s);
         Window::dress(*qApp);
         QString trouble;
@@ -594,6 +600,159 @@ private Q_SLOTS:
         f->document->documentSave();
         w.close();
     }
+    void findsTheProjectOfAFile()
+    {
+        const QStringList all{u"/w/games/b/default.project.json"_s, u"/w/games/a/place.project.json"_s, u"/w/games/a/default.project.json"_s, u"/w/kit/lab/default.project.json"_s};
+        bool above = false;
+        QCOMPARE(Rojo::nearest(all, u"/w/games/a/src/x.luau"_s, &above), all[2]);
+        QVERIFY(above);
+        QCOMPARE(Rojo::nearest(all, u"/w/kit/src/x.luau"_s, &above), all[3]);
+        QVERIFY(!above);
+        QCOMPARE(Rojo::nearest({}, u"/w/x.luau"_s, &above), QString());
+        QCOMPARE(Rojo::name(all[0]), u"b"_s);
+        QCOMPARE(Rojo::name(all[1]), u"place"_s);
+    }
+    QByteArray game(int port, const char *more = "")
+    {
+        return "{\"name\": \"x\", \"servePort\": " + QByteArray::number(port) + ", \"tree\": {\"$className\": \"DataModel\", \"ReplicatedStorage\": {\"Kit\": {\"$path\": \"../kit\"}}" + more + "}}";
+    }
+    static bool answers(int port)
+    {
+        QTcpSocket s;
+        s.connectToHost(u"127.0.0.1"_s, port);
+        return s.waitForConnected(500);
+    }
+    static int freePort()
+    {
+        QTcpServer s;
+        return s.listen(QHostAddress::LocalHost) ? s.serverPort() : 0;
+    }
+    void syncsOnlyWhenAsked()
+    {
+        if (!have("rojo") || !have("rg"))
+            QSKIP("needs rojo");
+        const int one = freePort(), two = freePort();
+        QVERIFY(one && two && one != two && one != 34872 && two != 34872);
+        const auto a = put(u"sync/alpha/default.project.json"_s, game(one));
+        const auto b = put(u"sync/beta/default.project.json"_s, game(two));
+        const auto code = put(u"sync/kit/Bank.luau"_s, "--!strict\nreturn { gold = 5 }\n");
+        Window w;
+        w.show();
+        w.openFolder(m_box.filePath(u"sync"_s));
+        QVERIFY(w.openFile(code));
+        QTRY_COMPARE(w.names().size(), 3);
+        QPushButton *button = nullptr;
+        for (auto x : w.findChildren<QPushButton *>())
+            if (x->text().startsWith(u"Rojo"))
+                button = x;
+        QVERIFY(button && button->isVisible());
+        QTest::qWait(700);
+        QVERIFY(w.rojo()->served().isEmpty() && !answers(one) && !answers(two)); // never by itself
+        button->click();
+        auto box = w.findChild<Chooser *>();
+        QVERIFY(box);
+        QTest::qWait(100);
+        box->grab().save(qEnvironmentVariable("GENESIS_PICTURES") + u"/rojo-choose.png"_s);
+        QVERIFY(!answers(one) && !answers(two)); // asking what to sync is not syncing
+        QTest::keyClicks(QApplication::focusWidget(), u"beta"_s);
+        QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(w.rojo()->port(), two, 8000);
+        QCOMPARE(w.rojo()->served(), b);
+        QVERIFY(answers(two) && !answers(one));
+        QCOMPARE(button->text(), u"Rojo: beta"_s);
+        QTest::qWait(100);
+        shot(w, "rojo-on");
+        // A second one takes its place, and stopping stops it.
+        w.rojo()->serve(a);
+        QTRY_COMPARE_WITH_TIMEOUT(w.rojo()->port(), one, 8000);
+        QVERIFY(!answers(two));
+        w.rojo()->stop();
+        QVERIFY(!answers(one));
+        QCOMPARE(button->text(), u"Rojo: off"_s);
+        // The place is taken: it says so.
+        QTcpServer other;
+        QVERIFY(other.listen(QHostAddress::LocalHost, one));
+        QSignalSpy trouble(w.rojo(), &Rojo::trouble);
+        w.rojo()->serve(a);
+        QTRY_COMPARE_WITH_TIMEOUT(trouble.size(), 1, 8000);
+        QVERIFY2(trouble[0][0].toString().contains(u"alpha is not syncing: Could not start the Rojo server"), qPrintable(trouble[0][0].toString()));
+        QVERIFY(w.rojo()->served().isEmpty());
+        // Another folder: nothing goes on behind your back.
+        w.rojo()->serve(b);
+        QTRY_COMPARE_WITH_TIMEOUT(w.rojo()->port(), two, 8000);
+        QDir().mkpath(m_box.filePath(u"sync-empty"_s));
+        w.openFolder(m_box.filePath(u"sync-empty"_s));
+        QVERIFY(!answers(two));
+        QVERIFY(!button->isVisible());
+        w.close();
+    }
+    void knowsTheGame()
+    {
+        if (!have("rojo") || !have("luau-lsp") || qEnvironmentVariableIsSet("NIX_BUILD_TOP"))
+            QSKIP("needs the language server");
+        const auto project = put(u"game/place/default.project.json"_s, game(freePort(), ", \"ServerScriptService\": {\"Server\": {\"$path\": \"src\"}}"));
+        const auto bank = put(u"game/kit/Bank.luau"_s, "--!strict\nreturn { gold = 5 }\n");
+        const auto main = put(u"game/place/src/main.server.luau"_s, "--!strict\nlocal Kit = game:GetService('ReplicatedStorage').Kit\nlocal n: string = require(Kit.Bank).gold\nprint(n)\n");
+        Window w;
+        w.resize(1300, 820);
+        w.show();
+        w.openFolder(m_box.filePath(u"game"_s));
+        auto f = w.openFile(main);
+        const auto has = [f](const QString &words) { return std::any_of(f->problems->list().begin(), f->problems->list().end(), [&](const Problem &p) { return p.text.contains(words); }); };
+        QTRY_VERIFY_WITH_TIMEOUT(f->server && f->server->ready(), 30000);
+        QTRY_COMPARE_WITH_TIMEOUT(w.rojo()->followed(), project, 5000);
+        // It follows the module into the other folder and knows what is in it.
+        QTRY_VERIFY_WITH_TIMEOUT(has(u"number"_s), 20000);
+        QCOMPARE(f->problems->list().size(), 1);
+        QVERIFY(!QFileInfo::exists(m_box.filePath(u"game/sourcemap.json"_s)));
+        const auto type = [&](const QString &text) {
+            f->document->clear();
+            f->document->setText(u"local Kit = game:GetService('ReplicatedStorage').Kit\nlocal bank = require(Kit.Bank)\nlocal p = Instance.new('Part')\n\n"_s);
+            f->view->setCursorPosition({3, 0});
+            w.activateWindow();
+            f->view->setFocus();
+            for (const auto c : text) {
+                QTest::keyClick(QApplication::focusWidget(), c.toLatin1());
+                QTest::qWait(60);
+            }
+        };
+        const auto offered = [f](const QString &name) {
+            for (int i = 0; i < f->smart->rowCount(); ++i)
+                if (f->smart->data(f->smart->index(i, KTextEditor::CodeCompletionModel::Name), Qt::DisplayRole).toString() == name)
+                    return true;
+            return false;
+        };
+        type(u"p.Anch"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(offered(u"Anchored"_s), 15000);
+        type(u"Kit.Ba"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(offered(u"Bank"_s), 15000);
+        // Typing leaves nothing between your files, but it is kept in case of a crash.
+        QCOMPARE(QDir(m_box.filePath(u"game/place/src"_s)).entryList(QDir::Files | QDir::Hidden), QStringList{u"main.server.luau"_s});
+        QTRY_VERIFY(!QDir(m_box.filePath(u".state/empyrean-genesis/unsaved"_s)).isEmpty());
+        QTest::qWait(300);
+        shot(w, "rojo-suggest");
+        // Someone else, such as Claude, changes the module and adds another.
+        f->document->setText(u"--!strict\nlocal Kit = game:GetService('ReplicatedStorage').Kit\nlocal n: string = require(Kit.Bank).gold\nprint(n)\n"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(has(u"number"_s), 15000);
+        put(u"game/kit/Bank.luau"_s, "--!strict\nreturn { gold = 'many' }\n");
+        QTRY_COMPARE_WITH_TIMEOUT(f->problems->list().size(), 0, 15000);
+        put(u"game/kit/Shop.luau"_s, "return { open = 1 }\n");
+        QTest::qWait(1500);
+        type(u"Kit.Sh"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(offered(u"Shop"_s), 15000);
+        // Shared code stays with the game you came from; without Luau files the map rests.
+        QVERIFY(w.openFile(bank));
+        QCOMPARE(w.rojo()->followed(), project);
+        QVERIFY(w.rojo()->served().isEmpty());
+        for (auto x : {main, bank}) {
+            w.openFile(x)->document->documentSave();
+            for (auto a : w.findChildren<QAction *>())
+                if (a->text() == u"Close file")
+                    a->trigger();
+        }
+        QTRY_COMPARE(w.rojo()->followed(), QString());
+        w.close();
+    }
     void aMissingLibraryIsOneNote()
     {
         if (!have("clangd") || qEnvironmentVariableIsSet("NIX_BUILD_TOP"))
@@ -962,6 +1121,67 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(w.console()->text().contains(u"incompatible types"), 20000);
         QCOMPARE(w.debugger()->state(), Debugger::Off);
         QCOMPARE(w.current()->view->cursorPosition().line(), 2);
+        w.close();
+    }
+    void claudeFillsTheEmptyMiddle()
+    {
+        if (qEnvironmentVariableIsSet("NIX_BUILD_TOP"))
+            QSKIP("needs a desktop");
+        const auto stub = put(u"bin/claude"_s, "#!/usr/bin/env bash\necho I am Claude\nread -r x\n");
+        QFile::setPermissions(stub, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const auto old = qgetenv("PATH");
+        qputenv("PATH", (QFileInfo(stub).absolutePath() + u':').toUtf8() + old);
+        Window w;
+        w.resize(1400, 900);
+        w.show();
+        const auto file = put(u"middle/a.py"_s, "a = 1\n");
+        w.openFolder(QFileInfo(file).absolutePath());
+        const auto press = [&w](const QString &what) {
+            for (auto a : w.findChildren<QAction *>())
+                if (a->text() == what)
+                    return a->trigger();
+            QFAIL("no such action");
+        };
+        auto middle = w.findChild<QWidget *>(u"center"_s);
+        w.showClaude(false);
+        Terminal *claude = nullptr;
+        for (auto t : w.findChildren<Terminal *>())
+            if (t->isVisible())
+                claude = t;
+        QVERIFY(claude && claude->running());
+        QTest::qWait(300);
+        shot(w, "claude-whole");
+        QVERIFY(!middle->isVisible());
+        QVERIFY(claude->width() > 1000 && claude->height() > 750);
+        QVERIFY(claude->isAncestorOf(QApplication::focusWidget()));
+        press(u"Terminal"_s); // below it
+        QTest::qWait(300);
+        shot(w, "claude-whole-terminal");
+        QVERIFY(claude->width() > 1000 && claude->height() > 400 && claude->height() < 700);
+        press(u"Terminal"_s);
+        // A file takes the middle, Claude goes to the side and is still the same one.
+        auto f = w.openFile(file);
+        QTest::qWait(100);
+        shot(w, "claude-side");
+        QVERIFY(middle->isVisible() && middle->width() > 400 && middle->height() > 750);
+        QVERIFY(claude->isVisible() && claude->running() && claude->width() > 319 && claude->width() < 700);
+        QVERIFY(claude->mapTo(&w, QPoint()).x() > middle->mapTo(&w, QPoint()).x());
+        QVERIFY(f->view->isAncestorOf(QApplication::focusWidget()));
+        const int wide = claude->width();
+        press(u"Close file"_s);
+        QVERIFY(!middle->isVisible() && claude->isVisible());
+        w.openFile(file);
+        QTest::qWait(50);
+        QVERIFY(qAbs(claude->width() - wide) < 3);
+        press(u"Close file"_s);
+        // Hidden or ended: the start page is back.
+        press(u"Show or hide"_s);
+        QVERIFY(middle->isVisible() && !claude->isVisible());
+        press(u"Show or hide"_s);
+        QVERIFY(!middle->isVisible() && claude->isVisible() && claude->running());
+        claude->type(u"bye\n"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(middle->isVisible(), 5000);
+        qputenv("PATH", old);
         w.close();
     }
     void claudeGetsTheFolderAndTheLines()

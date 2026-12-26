@@ -128,6 +128,34 @@ void Server::flush()
         tell(u"textDocument/didChange"_s, {{u"textDocument"_s, QJsonObject{{u"uri"_s, m_uris[d]}, {u"version"_s, ++m_documents[d]}}}, {u"contentChanges"_s, QJsonArray{QJsonObject{{u"text"_s, d->text()}}}}});
 }
 
+// Has it look at every open file once more.
+void Server::again()
+{
+    for (auto d : m_documents.keys())
+        m_dirty << d;
+    flush();
+}
+
+void Server::configure(const QJsonObject &settings)
+{
+    m_language.settings = settings;
+    if (!m_ready)
+        return; // it is told when it is ready
+    m_again = true; // once it has asked for them
+    tell(u"workspace/didChangeConfiguration"_s, {{u"settings"_s, settings}});
+}
+
+void Server::touched(const QStringList &files)
+{
+    if (!m_ready || files.isEmpty())
+        return;
+    QJsonArray all;
+    for (const auto &f : files)
+        all << QJsonObject{{u"uri"_s, QUrl::fromLocalFile(f).toString(QUrl::FullyEncoded)}, {u"type"_s, QFileInfo::exists(f) ? 2 : 3}};
+    tell(u"workspace/didChangeWatchedFiles"_s, {{u"changes"_s, all}});
+    again();
+}
+
 void Server::ask(const QString &method, KTextEditor::Document *d, Cursor at, const Answer &answer, QJsonObject more)
 {
     if (!m_ready)
@@ -223,4 +251,6 @@ void Server::receive(const QJsonObject &m)
         result = QJsonArray{QJsonObject{{u"uri"_s, QUrl::fromLocalFile(m_folder).toString(QUrl::FullyEncoded)}, {u"name"_s, QFileInfo(m_folder).fileName()}}};
     }
     write({{u"id"_s, m[u"id"]}, {u"result"_s, result}});
+    if (method == u"workspace/configuration" && std::exchange(m_again, false))
+        again();
 }

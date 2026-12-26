@@ -40,8 +40,27 @@ still: rest the mouse on a name to see its value, double-click a plain value to
 change it, or type an expression in the debug console. Python uses the `.venv` of
 the open folder when there is one.
 
-Not here yet: breakpoints with a condition, debugging C++ and JavaScript, Unity,
-and syncing with Roblox Studio. VS Code has them.
+With no file open, Claude fills the middle of the window. Opening a file moves it
+to the side.
+
+## Roblox
+
+In a folder with a Rojo project (`default.project.json`):
+
+- **Suggestions know the game**, such as `ReplicatedStorage.Kit.Bank`, and every
+  Roblox class. This only reads your files. The map of the game stays in a temporary
+  folder, so no `sourcemap.json` appears in the project. With several projects it
+  uses the one your file is in; shared code belongs to the game you were just in.
+- **Syncing starts only when you choose it:** click **Rojo: off** at the bottom left
+  (or Roblox → Sync with Roblox Studio), choose the project, then press Connect in
+  Studio's Rojo plugin. It changes the place that is open in Studio, also while you
+  play-test. It stops with Roblox → Stop syncing, when you open another folder, and
+  when the editor closes.
+
+The Rojo plugin in Studio and `rojo` here must have the same major version (7).
+
+Not here yet: breakpoints with a condition, debugging C++ and JavaScript, and Unity.
+VS Code has them.
 
 ## Add or change a language
 
@@ -70,6 +89,7 @@ one with the same `name`. No rebuild, only a restart of the editor.
 | `src/wire.h` | how both kinds of messages are packed |
 | `src/foreground.cpp` | gives the terminal back after Python's debugger |
 | `data/wait.cs` | lets a C# program wait in the terminal until its debugger holds it |
+| `src/rojo.*` | the map of a Roblox game, and syncing with Studio |
 | `src/git.*`, `src/chooser.*` | the Git page; the box for commands and files |
 | `src/explorer.*` | the file list, its icons (vscode-icons, MIT) and the bar at the left |
 | `engine/glide.patch` | makes Kate's engine glide, outline the block you are in, colour brackets and pin headers |
@@ -79,7 +99,8 @@ one with the same `name`. No rebuild, only a restart of the editor.
 | `data/` | languages, colours, icon |
 | `tests/tests.cpp` | runs in the build; the terminal tests need a desktop and are skipped there |
 
-Settings: `~/.config/empyrean-genesisrc`.
+Settings: `~/.config/empyrean-genesisrc`. Typing that is not saved yet is kept in
+`~/.local/state/empyrean-genesis/unsaved` in case of a crash.
 
 C# uses the system's .NET on purpose: a copy downloaded into the home folder
 (`dotnetup`) comes first on PATH here and cannot start on NixOS. C and C++ need

@@ -20,6 +20,7 @@
   nixd,
   python3Packages,
   ripgrep,
+  rojo,
   ruff,
   runCommand,
   typescript-language-server,
@@ -42,6 +43,7 @@ let
     git
     luau
     ripgrep
+    rojo # syncs Roblox projects with Studio
     ruff
   ];
 
@@ -57,6 +59,17 @@ let
       export DOTNET_ROOT=${both}/share/dotnet PATH=${both}/bin:$PATH DOTNET_CLI_TELEMETRY_OPTOUT=1
       exec ${lib.getExe csharp-ls} "$@"
     '';
+
+  # The Luau server with everything Roblox has, and its descriptions. The version
+  # for plugins, as in VS Code: games may not use all of it, but nothing is missing.
+  roblox = writeShellScriptBin "luau-lsp" ''
+    if [ "$1" = lsp ]; then
+      shift
+      set -- lsp --definitions=@roblox=${luau-lsp.src}/scripts/globalTypes.PluginSecurity.d.luau \
+        --docs=${luau-lsp.src}/scripts/api-docs/en-us.json "$@"
+    fi
+    exec ${lib.getExe luau-lsp} "$@"
+  '';
 
   # Lets a C# program wait for its debugger, see data/wait.cs.
   sharpWait = runCommand "genesis-wait" { sdk = dotnetCorePackages.sdk_10_0; } ''
@@ -74,7 +87,7 @@ let
     clang-tools
     csharp
     jdt-language-server
-    luau-lsp
+    roblox
     netcoredbg # the C# debugger
     nixd
     python3Packages.debugpy # the Python debugger
@@ -88,6 +101,7 @@ stdenv.mkDerivation {
       engine
       servers
       csharp
+      roblox
       sharpWait
       ;
   };
